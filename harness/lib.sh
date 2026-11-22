@@ -29,6 +29,20 @@ missing() {
   echo "$TABLE,$1,,,missing,\"$2\"" >> "$ROWS"
 }
 
+# skipped COLUMN REASON: a column left out of this run on purpose.
+skipped() {
+  want "$1" || return 0
+  say "SKIPPED $1: $2"
+  echo "$TABLE,$1,,,skipped,\"$2\"" >> "$ROWS"
+}
+
+# icicle_column NAME FUNCTION: ICICLE baseline columns need ICICLE's CUDA
+# backend (distributed separately by Ingonyama); run them only with WITH_ICICLE=1.
+icicle_column() {
+  if [ "${WITH_ICICLE:-0}" = 1 ]; then column "$1" "$2"
+  else skipped "$1" "ICICLE baseline; set WITH_ICICLE=1 with the ICICLE CUDA backend installed"; fi
+}
+
 # failed COLUMN LOG: a column whose build or run failed; keep going.
 failed() {
   say "FAILED $1 (see $2)"

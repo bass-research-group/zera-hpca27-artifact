@@ -81,7 +81,7 @@ c_poseidon_cpu_zeknox() {
     record poseidon_cpu.zeknox "bench_merkle_cpu --hash poseidon_bn128 --leaf-size 8 (median)"
 }
 
-column blake3_gpu.icicle   c_blake3_icicle
+icicle_column blake3_gpu.icicle   c_blake3_icicle
 column blake3_gpu.zera     c_blake3_zera
 column poseidon_gpu.zeknox c_poseidon_zeknox
 column poseidon_gpu.zera   c_poseidon_zera

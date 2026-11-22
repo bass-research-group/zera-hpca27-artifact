@@ -17,9 +17,10 @@ export ZERA_OCK=${ZERA_OCK:-/home/ubuntu/kitsune/cilk-kitsune/ock++.py}
 export KITBUILD_NTT=${KITBUILD_NTT:-$KITSUNE_PATH}
 export ZERA_NTT_PTX_ARCH=${ZERA_NTT_PTX_ARCH:-sm_80}
 
-# ICICLE: a build of baselines/icicle (CMake, per its README) and ICICLE's
-# CUDA backend, which Ingonyama distributes separately from the open-source
-# repository. The ICICLE columns need both.
+# ICICLE: scripts/build_icicle.sh builds baselines/icicle (open-source part),
+# which the Zera BN254 drivers need. The ICICLE baseline columns also need
+# ICICLE's CUDA backend, distributed separately by Ingonyama; they are skipped
+# unless WITH_ICICLE=1.
 export ICICLE_ROOT=${ICICLE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/baselines/icicle}
 export ICICLE_BUILD=${ICICLE_BUILD:-$ICICLE_ROOT/build}
 export ICICLE_BACKEND_INSTALL_DIR=${ICICLE_BACKEND_INSTALL_DIR:-$ICICLE_ROOT/lib/backend}

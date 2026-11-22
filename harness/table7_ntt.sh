@@ -91,10 +91,10 @@ c_gl_b16_zeknox() {
 }
 
 column bn254_b1.sppark      c_bn254_b1_sppark
-column bn254_b1.icicle      c_bn254_b1_icicle
+icicle_column bn254_b1.icicle      c_bn254_b1_icicle
 column bn254_b1.zera        c_bn254_b1_zera
 column bn254_b16.sppark     c_bn254_b16_sppark
-column bn254_b16.icicle     c_bn254_b16_icicle
+icicle_column bn254_b16.icicle     c_bn254_b16_icicle
 column bn254_b16.zera       c_bn254_b16_zera
 column bls12_381_b16.sppark c_bls_b16_sppark
 missing bls12_381_b16.cuzk       "cuZK NTT benchmark setup not found"

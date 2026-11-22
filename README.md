@@ -16,54 +16,119 @@ Intel Core Ultra 7 265F (20 cores) and CUDA 12.9.
 | `zera-benchmarks/` | The Zera drivers and the ICICLE comparison drivers (see `zera-benchmarks/PROVENANCE.md`), plus the Poseidon Merkle tree comparison and the `cpp-msm` MSM harness |
 | `harness/` | One script per table, and `collect.py`, which prints the results next to the paper's values |
 | `reference-results/` | Raw logs from the paper's runs, where we have them |
+| `scripts/` | Setup: baselines and patches, the ICICLE build, the MSM inputs |
 
-## Setup
+## Reproducing Tables VII, VIII and IX
 
-```bash
-git clone <this repo> && cd zera-hpca27-artifact
-scripts/setup_baselines.sh       # submodules + patches
-scripts/fetch_msm_inputs.sh      # Table IX TE inputs (Git LFS, ~2 GB)
-cp harness/env.example.sh harness/env.sh   # then edit the paths
-```
+### 1. Requirements
 
-`harness/env.sh` sets the CUDA toolkit and GPU architecture, the Zera compiler
-(OpenCilk front end, Kitsune build and the `ock++.py` driver), the ICICLE build,
-the Rust toolchain, the MSM inputs and the CPU thread count.
+- **GPU and drivers:** an NVIDIA GPU with CUDA 12.x. The paper used an RTX 5080
+  (sm_120) with CUDA 12.9 and driver 580. Some baselines don't build or run on
+  pre-Volta GPUs.
+- **CPU and memory:** a multicore x86-64 CPU (the paper used 20 cores), and
+  about 16 GB of free host memory. The largest inputs are 2^21 points.
+- **Build tools:** CMake, g++ 11+, clang++, Python 3, `git-lfs`, and Rust via
+  rustup. The scripts build with `cargo +1.93.1`, so run
+  `rustup toolchain install 1.93.1` first.
+- **The Zera compiler,** needed for the Zera columns. This is the OpenCilk
+  front end (`ma-chengyuan/opencilk-project`) plus the Kitsune/Zera back end
+  (`ma-chengyuan/kitsune`) and its `ock++.py` driver; see
+  `bass-research-group/zera-compiler`. Zera's CPU columns need this front end,
+  not stock OpenCilk. Stock OpenCilk 19.1.7 builds `cpp-msm --impl zera`, but
+  the binary crashes, because its scan reducer spawns inside a reduce callback.
 
-You also need:
-
-- **The Zera compiler.** This is the OpenCilk front end
-  (`ma-chengyuan/opencilk-project`) plus the Kitsune/Zera back end
-  (`ma-chengyuan/kitsune`). See `bass-research-group/zera-compiler`.
-- **ICICLE for the ICICLE and Zera BN254 columns.** Build `baselines/icicle`
-  with `cmake -S icicle -B build -DCURVE=bn254 -DHASH=ON`. You also need
-  ICICLE's CUDA backend, which Ingonyama distributes separately from the open
-  source repository. Point `ICICLE_BACKEND_INSTALL_DIR` at it. The Zera drivers
-  use ICICLE only for its BN254 field type and its random inputs.
-- **Rust (rustup) and CMake.** `scripts/setup_baselines.sh` installs the
-  `Cargo.lock` files from the paper's runs.
-- **The Zera OpenCilk front end for Zera's CPU columns.** Stock OpenCilk
-  (19.1.7) builds `cpp-msm --impl zera`, but the binary crashes. Its scan
-  reducer spawns inside a reduce callback, which needs the Zera fork.
-
-## Running
+### 2. Get the code and the baselines
 
 ```bash
-harness/table7_ntt.sh
-harness/table8_merkle.sh
-harness/table9_msm.sh
-harness/collect.py results/<run id>
+git clone git@github.com:bass-research-group/zera-hpca27-artifact.git
+cd zera-hpca27-artifact
+scripts/setup_baselines.sh   # submodules at the pinned commits, benchmark patches, Cargo.lock files
+scripts/build_icicle.sh      # ICICLE's open-source part (BN254), used by the Zera BN254 drivers
+scripts/fetch_msm_inputs.sh  # Table IX twisted-Edwards test vectors (Git LFS, about 2 GB)
 ```
 
-- **Where results go.** Each script writes `results/<run id>/<table>/rows.csv`
-  and keeps one log per column. Set `RUN_ID` to collect several tables under
-  one id.
-- **Running some columns.** `COLUMNS=bn254_b1.sppark,bn254_b1.zera` runs only
-  those columns.
-- **Failures.** A column that fails to build or run is recorded as `failed`,
-  with its log, and the script moves on to the next column.
-- **Columns with no source.** These are recorded as `missing`, with the
-  reason.
+`setup_baselines.sh` is safe to rerun. If you already have a `cpp-msm`
+checkout with its LFS data, use `scripts/fetch_msm_inputs.sh /path/to/cpp-msm`
+to copy the inputs instead of downloading them.
+
+### 3. Configure
+
+```bash
+cp harness/env.example.sh harness/env.sh
+```
+
+Edit `harness/env.sh`:
+
+| Variable | Meaning |
+|---|---|
+| `CUDA_HOME`, `CUDA_ARCH` | CUDA toolkit and target GPU (e.g. `sm_120`) |
+| `OPENCILK_PATH`, `KITSUNE_PATH`, `ZERA_OCK` | Zera compiler: OpenCilk front-end build, Kitsune build, `ock++.py` |
+| `KITBUILD_NTT`, `ZERA_NTT_PTX_ARCH` | Kitsune build and PTX target for the Zera NTT driver (`-ftapir=cuda`) |
+| `ICICLE_ROOT`, `ICICLE_BUILD` | ICICLE sources and build (defaults match `scripts/build_icicle.sh`) |
+| `CPP_MSM_INPUTS` | Printed by `scripts/fetch_msm_inputs.sh` |
+| `RUST_TOOLCHAIN`, `NUM_THREADS` | Rust toolchain; CPU threads for the CPU columns (paper: 20) |
+
+### 4. Run
+
+Run each table on an otherwise idle machine, because the timings are wall-clock.
+
+```bash
+export RUN_ID=$(hostname -s)-$(date +%Y%m%d)
+harness/table7_ntt.sh      # Table VII: NTT, GPU, 2^18..2^21
+harness/table8_merkle.sh   # Table VIII: Merkle trees, BN254, 2^18..2^21
+harness/table9_msm.sh      # Table IX: MSM, 2^18..2^20
+harness/collect.py results/$RUN_ID --csv results/$RUN_ID/summary.csv
+```
+
+The first run of each column compiles its baseline, which takes a while
+(bellperson and cuZK compile CUDA kernels). Later runs reuse the builds in
+`work/`.
+
+You can narrow a run in three ways:
+
+- **Columns:** `COLUMNS=` takes a comma-separated list of the column IDs below.
+- **Sizes:** `SIZES="18 19"` limits the input sizes (log2).
+- **Repeats:** `TRIALS`, `REPEATS` and `WARMUP_LOG` adjust repeat counts where
+  a driver supports them.
+
+```bash
+COLUMNS=bn254_b1.sppark,bn254_b1.zera SIZES=18 harness/table7_ntt.sh
+```
+
+### 5. Read the results
+
+Each table script writes the following under `results/<run id>/<table>/`:
+
+- `rows.csv`, one row per column and size: `table,column,log_n,ms,status,source`;
+- one `<column>.log` per column (the build and run output);
+- `<column>.raw` where a driver's output is parsed.
+
+`collect.py` prints every table in the paper's layout. Each cell shows the
+paper's value, the measured value and the ratio of measured to paper. Columns
+without a measurement show their status:
+
+| Status | Meaning |
+|---|---|
+| `ok` | measured |
+| `failed` | the build or run failed; the log path is given |
+| `missing` | the paper's driver for this column was not found (see Column status) |
+| `skipped` | left out on purpose (the ICICLE baselines, below) |
+
+`reference-results/` holds raw logs from the paper's runs for the columns
+where we have them.
+
+**ICICLE baseline columns** (Table VII BN254 ICICLE, Table VIII BLAKE3 ICICLE)
+are skipped by default. They need ICICLE's CUDA backend, which Ingonyama
+distributes separately from the open-source repository. To run them, install
+the backend, set `ICICLE_BACKEND_INSTALL_DIR`, and pass `WITH_ICICLE=1`.
+
+### Column IDs
+
+| Table | Column IDs |
+|---|---|
+| VII | `bn254_b1.{sppark,icicle,zera}`, `bn254_b16.{sppark,icicle,zera}`, `bls12_381_b16.{sppark,cuzk,bellperson,zera}`, `goldilocks_b16.{sppark,zeknox,zera}` |
+| VIII | `blake3_gpu.{icicle,zera}`, `poseidon_gpu.{zeknox,zera}`, `poseidon_cpu.{zeknox,zera}` |
+| IX | `bls12_377_gpu.{yrrid,cuzk,sppark,zera}`, `bls12_381_gpu.{cuzk,bellperson,sppark,zera}`, `bls12_377_cpu.{sppark,zera}`, `bls12_377_te_cpu.{yrrid,zera}` |
 
 ## Column status
 
@@ -79,7 +144,8 @@ harness/collect.py results/<run id>
 | Column | Status | Driver |
 |---|---|---|
 | BN254 b1: sppark | traced | `sppark/poc/ntt-cuda` bench `ntt`, `NTT/kernel/2**k` |
-| BN254 b1/b16: ICICLE, Zera | partial | `ntt/ntt_icicle_bench.cpp`, `ntt/zera_ntt_batched.cpp`. Values match the paper's source table; the raw logs were not found. Zera was built with a separate Kitsune build (`KITBUILD_NTT`). |
+| BN254 b1/b16: Zera | partial | `ntt/zera_ntt_batched.cpp`. Values match the paper's source table; the raw logs were not found. Zera was built with a separate Kitsune build (`KITBUILD_NTT`). |
+| BN254 b1/b16: ICICLE | partial, skipped by default | `ntt/ntt_icicle_bench.cpp`; needs ICICLE's CUDA backend |
 | BN254 b16, BLS12-381 b16: sppark | partial | `ntt_batch` bench, 16 transforms, 1 stream |
 | Goldilocks b16: sppark | traced | `ntt_batch` bench, `gl64` |
 | Goldilocks b16: Zeknox | partial | `wrappers/rust/examples/ntt_bench.rs --batches 16`, `device_med_ms` |
@@ -90,7 +156,7 @@ harness/collect.py results/<run id>
 | Column | Status | Driver |
 |---|---|---|
 | Poseidon GPU: Zeknox, Zera | traced | `merkle-poseidon-vs-zeknox` (`build.sh`, `run.py`). The reference summary matches the paper. |
-| BLAKE3 GPU: ICICLE | partial | `merkle/icicle_merkle.cpp` with its size set to 2^k leaves of 128 elements. The leaf mapping is inferred from the paper's linear scaling. |
+| BLAKE3 GPU: ICICLE | partial, skipped by default | Needs ICICLE's CUDA backend. `merkle/icicle_merkle.cpp` with its size set to 2^k leaves of 128 elements. The leaf mapping is inferred from the paper's linear scaling. |
 | BLAKE3 GPU: Zera | partial | `merkle/zera_merkle_paper.cpp`. Each row is the sum of two tree builds, and how they map to the paper's input sizes is not confirmed. |
 | Poseidon CPU: Zeknox | partial | `native/tests/bench_merkle_cpu.cpp --hash poseidon_bn128`, with 8-word leaves (inferred) |
 | Poseidon CPU: Zera | missing | |
