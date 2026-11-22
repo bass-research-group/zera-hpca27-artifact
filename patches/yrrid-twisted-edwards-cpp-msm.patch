@@ -1,0 +1,4818 @@
+diff --git a/yrrid/Atomic.c b/yrrid/Atomic.c
+old mode 100644
+new mode 100755
+index 9d0c588..22be10c
+--- a/yrrid/Atomic.c
++++ b/yrrid/Atomic.c
+@@ -10,18 +10,41 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
++#include "Atomic.h"
++
++#ifdef _MSC_VER
++#include <intrin.h>
++#endif
++
+ void thread_fence() {
+-  __atomic_thread_fence(__ATOMIC_SEQ_CST);
++#ifdef _MSC_VER
++    _ReadWriteBarrier();
++#else
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++#endif
+ }
+ 
+-uint32_t atomic_add(uint32_t* address, uint32_t amount) {
+-  return __atomic_fetch_add(address, amount, __ATOMIC_ACQ_REL);
++uint32_t atomic_add(uint32_t *address, uint32_t amount) {
++#ifdef _MSC_VER
++    return _InterlockedExchangeAdd((volatile long *)address,
++                                   amount); // NOLINT(*-narrowing-conversions)
++#else
++    return __atomic_fetch_add(address, amount, __ATOMIC_ACQ_REL);
++#endif
+ }
+ 
+-uint32_t atomic_or(uint32_t* address, uint32_t amount) {
+-  return __atomic_fetch_or(address, amount, __ATOMIC_ACQ_REL);
++uint32_t atomic_or(uint32_t *address, uint32_t amount) {
++#ifdef _MSC_VER
++    return _InterlockedOr((volatile long *)address, amount); // NOLINT(*-narrowing-conversions)
++#else
++    return __atomic_fetch_or(address, amount, __ATOMIC_ACQ_REL);
++#endif
+ }
+ 
+-uint32_t atomic_and(uint32_t* address, uint32_t amount) {
+-  return __atomic_fetch_and(address, amount, __ATOMIC_ACQ_REL);
++uint32_t atomic_and(uint32_t *address, uint32_t amount) {
++#ifdef _MSC_VER
++    return _InterlockedAnd((volatile long *)address, amount); // NOLINT(*-narrowing-conversions)
++#else
++    return __atomic_fetch_and(address, amount, __ATOMIC_ACQ_REL);
++#endif
+ }
+diff --git a/yrrid/Atomic.h b/yrrid/Atomic.h
+new file mode 100755
+index 0000000..3137082
+--- /dev/null
++++ b/yrrid/Atomic.h
+@@ -0,0 +1,7 @@
++#pragma once
++#include <stdint.h>
++
++void thread_fence();
++uint32_t atomic_add(uint32_t *address, uint32_t amount);
++uint32_t atomic_or(uint32_t *address, uint32_t amount);
++uint32_t atomic_and(uint32_t *address, uint32_t amount);
+diff --git a/yrrid/Barrier.c b/yrrid/Barrier.c
+old mode 100644
+new mode 100755
+index b83857e..705a376
+--- a/yrrid/Barrier.c
++++ b/yrrid/Barrier.c
+@@ -13,41 +13,39 @@ Author(s):  Niall Emmart
+ #if defined(WASM)
+ 
+ void barrier(uint32_t barrier, uint32_t workerID) {
+-  uint32_t prior, workers;
+-  bool     done=false;
++    uint32_t prior, workers;
++    bool done = false;
+ 
+-  while(true) {
+-    thread_fence();
+-    prior=atomic_or(&sharedBarriers[barrier].lock, 0x01);
+-    if(prior==0) {
+-      if(sharedBarriers[barrier].workerCount==0) {
+-        sharedBarriers[barrier].workerCount=sharedWorkerIndex;
+-        sharedBarriers[barrier].checkedIn=1;
+-        done=sharedBarriers[barrier].checkedIn>=sharedBarriers[barrier].workerCount;
+-        break;
+-      }
+-      else {
+-        if(workerID<sharedBarriers[barrier].workerCount)
+-          sharedBarriers[barrier].checkedIn++;
+-        done=sharedBarriers[barrier].checkedIn>=sharedBarriers[barrier].workerCount;
+-        break;
+-      }
++    while (true) {
++        thread_fence();
++        prior = atomic_or(&sharedBarriers[barrier].lock, 0x01);
++        if (prior == 0) {
++            if (sharedBarriers[barrier].workerCount == 0) {
++                sharedBarriers[barrier].workerCount = sharedWorkerIndex;
++                sharedBarriers[barrier].checkedIn = 1;
++                done = sharedBarriers[barrier].checkedIn >= sharedBarriers[barrier].workerCount;
++                break;
++            } else {
++                if (workerID < sharedBarriers[barrier].workerCount)
++                    sharedBarriers[barrier].checkedIn++;
++                done = sharedBarriers[barrier].checkedIn >= sharedBarriers[barrier].workerCount;
++                break;
++            }
++        }
+     }
+-  }
+-  thread_fence();
+-  atomic_and(&sharedBarriers[barrier].lock, 0xFFFFFFFE);
++    thread_fence();
++    atomic_and(&sharedBarriers[barrier].lock, 0xFFFFFFFE);
+ 
+-  if(done) {
+-    __builtin_wasm_memory_atomic_notify(&sharedNotification, 0xFFFF);                // wake all threads
+-  }
+-  else {
+-    while(true) {
+-      __builtin_wasm_memory_atomic_wait32(&sharedNotification, 0, 500000);           // 500 usec
+-      thread_fence();
+-      if(sharedBarriers[barrier].checkedIn>=sharedBarriers[barrier].workerCount)
+-        break;
++    if (done) {
++        __builtin_wasm_memory_atomic_notify(&sharedNotification, 0xFFFF); // wake all threads
++    } else {
++        while (true) {
++            __builtin_wasm_memory_atomic_wait32(&sharedNotification, 0, 500000); // 500 usec
++            thread_fence();
++            if (sharedBarriers[barrier].checkedIn >= sharedBarriers[barrier].workerCount)
++                break;
++        }
+     }
+-  }
+ }
+ 
+ #endif
+@@ -55,35 +53,43 @@ void barrier(uint32_t barrier, uint32_t workerID) {
+ #if defined(X86)
+ 
+ #include <stdio.h>
++#ifdef _MSC_VER
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#else
+ #include <unistd.h>
++#endif
+ 
+ void barrier(uint32_t barrier, uint32_t workerID) {
+-  uint32_t prior, workers;
++    uint32_t prior, workers;
+ 
+-  while(true) {
+-    thread_fence();
+-    prior=atomic_or(&sharedBarriers[barrier].lock, 0x01);
+-    if(prior==0) {
+-      if(sharedBarriers[barrier].workerCount==0) {
+-        sharedBarriers[barrier].workerCount=sharedWorkerIndex;
+-        sharedBarriers[barrier].checkedIn=1;
+-        break;
+-      }
+-      else {
+-        if(workerID<sharedBarriers[barrier].workerCount)
+-          sharedBarriers[barrier].checkedIn++;
+-        break;
+-      }
++    while (true) {
++        thread_fence();
++        prior = atomic_or(&sharedBarriers[barrier].lock, 0x01);
++        if (prior == 0) {
++            if (sharedBarriers[barrier].workerCount == 0) {
++                sharedBarriers[barrier].workerCount = sharedWorkerIndex;
++                sharedBarriers[barrier].checkedIn = 1;
++                break;
++            } else {
++                if (workerID < sharedBarriers[barrier].workerCount)
++                    sharedBarriers[barrier].checkedIn++;
++                break;
++            }
++        }
+     }
+-  }
+-  thread_fence();
+-  atomic_and(&sharedBarriers[barrier].lock, 0xFFFFFFFE);
+-  while(true) {
+     thread_fence();
+-    if(sharedBarriers[barrier].checkedIn>=sharedBarriers[barrier].workerCount)
+-      break;
+-    usleep(500);
+-  }
++    atomic_and(&sharedBarriers[barrier].lock, 0xFFFFFFFE);
++    while (true) {
++        thread_fence();
++        if (sharedBarriers[barrier].checkedIn >= sharedBarriers[barrier].workerCount)
++            break;
++#ifdef _MSC_VER
++        Sleep(1);
++#else
++        usleep(500);
++#endif
++    }
+ }
+ 
+ #endif
+diff --git a/yrrid/EC.c b/yrrid/EC.c
+old mode 100644
+new mode 100755
+index 989df11..5d76b5e
+--- a/yrrid/EC.c
++++ b/yrrid/EC.c
+@@ -10,558 +10,580 @@ Author(s):  Niall Emmart
+ 
+ #if defined(X86)
+ 
+-void pointPairXYTZ_dumpL(PointPairXYTZ_t* pt) {
+-  printf("x="); fieldPairDumpL(&pt->x);
+-  printf("y="); fieldPairDumpL(&pt->y);
+-  printf("t="); fieldPairDumpL(&pt->t);
+-  printf("z="); fieldPairDumpL(&pt->z);
++void pointPairXYTZ_dumpL(PointPairXYTZ_t *pt) {
++    printf("x=");
++    fieldPairDumpL(&pt->x);
++    printf("y=");
++    fieldPairDumpL(&pt->y);
++    printf("t=");
++    fieldPairDumpL(&pt->t);
++    printf("z=");
++    fieldPairDumpL(&pt->z);
+ }
+ 
+-void pointPairXYTZ_dumpH(PointPairXYTZ_t* pt) {
+-  printf("x="); fieldPairDumpH(&pt->x);
+-  printf("y="); fieldPairDumpH(&pt->y);
+-  printf("t="); fieldPairDumpH(&pt->t);
+-  printf("z="); fieldPairDumpH(&pt->z);
++void pointPairXYTZ_dumpH(PointPairXYTZ_t *pt) {
++    printf("x=");
++    fieldPairDumpH(&pt->x);
++    printf("y=");
++    fieldPairDumpH(&pt->y);
++    printf("t=");
++    fieldPairDumpH(&pt->t);
++    printf("z=");
++    fieldPairDumpH(&pt->z);
+ }
+ 
+-void pointPairXYTZ_dumpRawL(PointPairXYTZ_t* pt) {
+-  printf("x="); fieldPairDumpRawL(&pt->x);
+-  printf("y="); fieldPairDumpRawL(&pt->y);
+-  printf("t="); fieldPairDumpRawL(&pt->t);
+-  printf("z="); fieldPairDumpRawL(&pt->z);
++void pointPairXYTZ_dumpRawL(PointPairXYTZ_t *pt) {
++    printf("x=");
++    fieldPairDumpRawL(&pt->x);
++    printf("y=");
++    fieldPairDumpRawL(&pt->y);
++    printf("t=");
++    fieldPairDumpRawL(&pt->t);
++    printf("z=");
++    fieldPairDumpRawL(&pt->z);
+ }
+ 
+-void pointPairXYTZ_dumpRawH(PointPairXYTZ_t* pt) {
+-  printf("x="); fieldPairDumpRawH(&pt->x);
+-  printf("y="); fieldPairDumpRawH(&pt->y);
+-  printf("t="); fieldPairDumpRawH(&pt->t);
+-  printf("z="); fieldPairDumpRawH(&pt->z);
++void pointPairXYTZ_dumpRawH(PointPairXYTZ_t *pt) {
++    printf("x=");
++    fieldPairDumpRawH(&pt->x);
++    printf("y=");
++    fieldPairDumpRawH(&pt->y);
++    printf("t=");
++    fieldPairDumpRawH(&pt->t);
++    printf("z=");
++    fieldPairDumpRawH(&pt->z);
+ }
+ 
+ #endif
+ 
+-void pointXYT_prepare(I128* r, I128* pt, bool negate) {
+-  FieldPair_t fp;
+-
+-  if(negate) {
+-    fp.v[0]=pt[0];
+-    fp.v[1]=pt[1];
+-    fp.v[2]=pt[2];
+-    fp.v[3]=pt[3];
+-    fp.v[4]=pt[4];
+-    fieldPairSub(&fp, &multiples[1], &fp);
+-    fieldPairResolve(&fp, &fp);
+-  }
+-
+-  r[0]=negate ? fp.v[0] : pt[0];
+-  r[1]=negate ? fp.v[1] : pt[1];
+-  r[2]=negate ? fp.v[2] : pt[2];
+-  r[3]=negate ? fp.v[3] : pt[3];
+-  r[4]=negate ? fp.v[4] : pt[4];
+-  r[5]=pt[5];
+-  r[6]=pt[6];
++void pointXYT_prepare(I128 *r, I128 *pt, bool negate) {
++    FieldPair_t fp;
++
++    if (negate) {
++        fp.v[0] = pt[0];
++        fp.v[1] = pt[1];
++        fp.v[2] = pt[2];
++        fp.v[3] = pt[3];
++        fp.v[4] = pt[4];
++        fieldPairSub(&fp, &multiples[1], &fp);
++        fieldPairResolve(&fp, &fp);
++    }
++
++    r[0] = negate ? fp.v[0] : pt[0];
++    r[1] = negate ? fp.v[1] : pt[1];
++    r[2] = negate ? fp.v[2] : pt[2];
++    r[3] = negate ? fp.v[3] : pt[3];
++    r[4] = negate ? fp.v[4] : pt[4];
++    r[5] = pt[5];
++    r[6] = pt[6];
+ }
+ 
+-void pointXYTZ_zero(I128* r) {
+-  r[0]=i64x2_splat(0L);
+-  r[1]=i64x2_splat(0L);
+-  r[2]=i64x2_splat(0L);
+-  r[3]=i64x2_splat(0L);
+-  r[4]=i64x2_splat(0L);
+-  r[5]=i64x2_splat(0x6FFFFFFFFFFFAL);
+-  r[6]=i64x2_splat(0x0E3FFFFFF3872L);
+-  r[7]=i64x2_splat(0x2C77FDF9804D8L);
+-  r[8]=i64x2_splat(0x7FCDDE318A4EBL);
+-  r[9]=i64x2_splat(0x0FFB9FC862F41L);
++void pointXYTZ_zero(I128 *r) {
++    r[0] = i64x2_splat(0L);
++    r[1] = i64x2_splat(0L);
++    r[2] = i64x2_splat(0L);
++    r[3] = i64x2_splat(0L);
++    r[4] = i64x2_splat(0L);
++    r[5] = i64x2_splat(0x6FFFFFFFFFFFAL);
++    r[6] = i64x2_splat(0x0E3FFFFFF3872L);
++    r[7] = i64x2_splat(0x2C77FDF9804D8L);
++    r[8] = i64x2_splat(0x7FCDDE318A4EBL);
++    r[9] = i64x2_splat(0x0FFB9FC862F41L);
+ }
+ 
+-void pointXYTZ_prepare(I128* r, I128* pt, bool negate) {
+-  FieldPair_t fp;
+-  uint64_t    v0, v1, v2, v3, v4, mask=0x7FFFFFFFFFFFFL;
+-
+-  if(negate) {
+-    fp.v[0]=pt[0];
+-    fp.v[1]=pt[1];
+-    fp.v[2]=pt[2];
+-    fp.v[3]=pt[3];
+-    fp.v[4]=pt[4];
+-    fieldPairSub(&fp, &multiples[1], &fp);
+-    fieldPairResolve(&fp, &fp);
+-  }
+-
+-  r[0]=negate ? fp.v[0] : pt[0];
+-  r[1]=negate ? fp.v[1] : pt[1];
+-  r[2]=negate ? fp.v[2] : pt[2];
+-  r[3]=negate ? fp.v[3] : pt[3];
+-  r[4]=negate ? fp.v[4] : pt[4];
+-
+-  v0=i64x2_extract_l(pt[5]);
+-  v1=i64x2_extract_h(pt[5]);
+-  v2=i64x2_extract_l(pt[6]);
+-  v3=i64x2_extract_h(pt[6]);
+-  v4=v3>>12;
+-  v3=((v2>>25) | (v3<<39)) & mask;
+-  v2=((v1>>38) | (v2<<26)) & mask;
+-  v1=((v0>>51) | (v1<<13)) & mask;
+-  v0=v0 & mask;
+-
+-  r[5]=i64x2_make(v0, 0x6FFFFFFFFFFFAL);
+-  r[6]=i64x2_make(v1, 0x0E3FFFFFF3872L);
+-  r[7]=i64x2_make(v2, 0x2C77FDF9804D8L);
+-  r[8]=i64x2_make(v3, 0x7FCDDE318A4EBL);
+-  r[9]=i64x2_make(v4, 0x0FFB9FC862F41L);
++void pointXYTZ_prepare(I128 *r, I128 *pt, bool negate) {
++    FieldPair_t fp;
++    uint64_t v0, v1, v2, v3, v4, mask = 0x7FFFFFFFFFFFFL;
++
++    if (negate) {
++        fp.v[0] = pt[0];
++        fp.v[1] = pt[1];
++        fp.v[2] = pt[2];
++        fp.v[3] = pt[3];
++        fp.v[4] = pt[4];
++        fieldPairSub(&fp, &multiples[1], &fp);
++        fieldPairResolve(&fp, &fp);
++    }
++
++    r[0] = negate ? fp.v[0] : pt[0];
++    r[1] = negate ? fp.v[1] : pt[1];
++    r[2] = negate ? fp.v[2] : pt[2];
++    r[3] = negate ? fp.v[3] : pt[3];
++    r[4] = negate ? fp.v[4] : pt[4];
++
++    v0 = i64x2_extract_l(pt[5]);
++    v1 = i64x2_extract_h(pt[5]);
++    v2 = i64x2_extract_l(pt[6]);
++    v3 = i64x2_extract_h(pt[6]);
++    v4 = v3 >> 12;
++    v3 = ((v2 >> 25) | (v3 << 39)) & mask;
++    v2 = ((v1 >> 38) | (v2 << 26)) & mask;
++    v1 = ((v0 >> 51) | (v1 << 13)) & mask;
++    v0 = v0 & mask;
++
++    r[5] = i64x2_make(v0, 0x6FFFFFFFFFFFAL);
++    r[6] = i64x2_make(v1, 0x0E3FFFFFF3872L);
++    r[7] = i64x2_make(v2, 0x2C77FDF9804D8L);
++    r[8] = i64x2_make(v3, 0x7FCDDE318A4EBL);
++    r[9] = i64x2_make(v4, 0x0FFB9FC862F41L);
+ }
+ 
+-void pointPairXYT_load(PointPairXYT_t* pair, I128* p1, I128* p2) {
+-  I128 mask=i64x2_splat(0x7FFFFFFFFFFFFL);
+-
+-  // Construct a PointPairXYT with p1 in L and p2 in H
+-  pair->y.v[0]=i64x2_extract_ll(p1[5], p2[5]);
+-  pair->y.v[1]=i64x2_extract_hh(p1[5], p2[5]);
+-  pair->y.v[2]=i64x2_extract_ll(p1[6], p2[6]);
+-  pair->y.v[3]=i64x2_extract_hh(p1[6], p2[6]);
+-
+-  pair->y.v[4]=u64x2_shr(pair->y.v[3], 12);
+-  pair->y.v[3]=i64x2_or(u64x2_shr(pair->y.v[2], 25), i64x2_shl(pair->y.v[3], 39));
+-  pair->y.v[2]=i64x2_or(u64x2_shr(pair->y.v[1], 38), i64x2_shl(pair->y.v[2], 26));
+-  pair->y.v[1]=i64x2_or(u64x2_shr(pair->y.v[0], 51), i64x2_shl(pair->y.v[1], 13));
+-
+-  pair->y.v[3]=i64x2_and(pair->y.v[3], mask);
+-  pair->y.v[2]=i64x2_and(pair->y.v[2], mask);
+-  pair->y.v[1]=i64x2_and(pair->y.v[1], mask);
+-  pair->y.v[0]=i64x2_and(pair->y.v[0], mask);
+-
+-  pair->x.v[0]=i64x2_extract_ll(p1[0], p2[0]);
+-  pair->x.v[1]=i64x2_extract_ll(p1[1], p2[1]);
+-  pair->x.v[2]=i64x2_extract_ll(p1[2], p2[2]);
+-  pair->x.v[3]=i64x2_extract_ll(p1[3], p2[3]);
+-  pair->x.v[4]=i64x2_extract_ll(p1[4], p2[4]);
+-
+-  pair->t.v[0]=i64x2_extract_hh(p1[0], p2[0]);
+-  pair->t.v[1]=i64x2_extract_hh(p1[1], p2[1]);
+-  pair->t.v[2]=i64x2_extract_hh(p1[2], p2[2]);
+-  pair->t.v[3]=i64x2_extract_hh(p1[3], p2[3]);
+-  pair->t.v[4]=i64x2_extract_hh(p1[4], p2[4]);
++void pointPairXYT_load(PointPairXYT_t *pair, I128 *p1, I128 *p2) {
++    I128 mask = i64x2_splat(0x7FFFFFFFFFFFFL);
++
++    // Construct a PointPairXYT with p1 in L and p2 in H
++    pair->y.v[0] = i64x2_extract_ll(p1[5], p2[5]);
++    pair->y.v[1] = i64x2_extract_hh(p1[5], p2[5]);
++    pair->y.v[2] = i64x2_extract_ll(p1[6], p2[6]);
++    pair->y.v[3] = i64x2_extract_hh(p1[6], p2[6]);
++
++    pair->y.v[4] = u64x2_shr(pair->y.v[3], 12);
++    pair->y.v[3] = i64x2_or(u64x2_shr(pair->y.v[2], 25), i64x2_shl(pair->y.v[3], 39));
++    pair->y.v[2] = i64x2_or(u64x2_shr(pair->y.v[1], 38), i64x2_shl(pair->y.v[2], 26));
++    pair->y.v[1] = i64x2_or(u64x2_shr(pair->y.v[0], 51), i64x2_shl(pair->y.v[1], 13));
++
++    pair->y.v[3] = i64x2_and(pair->y.v[3], mask);
++    pair->y.v[2] = i64x2_and(pair->y.v[2], mask);
++    pair->y.v[1] = i64x2_and(pair->y.v[1], mask);
++    pair->y.v[0] = i64x2_and(pair->y.v[0], mask);
++
++    pair->x.v[0] = i64x2_extract_ll(p1[0], p2[0]);
++    pair->x.v[1] = i64x2_extract_ll(p1[1], p2[1]);
++    pair->x.v[2] = i64x2_extract_ll(p1[2], p2[2]);
++    pair->x.v[3] = i64x2_extract_ll(p1[3], p2[3]);
++    pair->x.v[4] = i64x2_extract_ll(p1[4], p2[4]);
++
++    pair->t.v[0] = i64x2_extract_hh(p1[0], p2[0]);
++    pair->t.v[1] = i64x2_extract_hh(p1[1], p2[1]);
++    pair->t.v[2] = i64x2_extract_hh(p1[2], p2[2]);
++    pair->t.v[3] = i64x2_extract_hh(p1[3], p2[3]);
++    pair->t.v[4] = i64x2_extract_hh(p1[4], p2[4]);
+ }
+ 
+-void pointPairXYT_store(I128* p1, I128* p2, PointPairXYT_t* pair) {
+-  I128 v[4];
+-
+-  // Separate a PointPairXYT, where L goes to p1 and H goes to p2
+-  v[0]=i64x2_or(pair->y.v[0], i64x2_shl(pair->y.v[1], 51));
+-  v[1]=i64x2_or(u64x2_shr(pair->y.v[1], 13), i64x2_shl(pair->y.v[2], 38));
+-  v[2]=i64x2_or(u64x2_shr(pair->y.v[2], 26), i64x2_shl(pair->y.v[3], 25));
+-  v[3]=i64x2_or(u64x2_shr(pair->y.v[3], 39), i64x2_shl(pair->y.v[4], 12));
+-
+-  p1[0]=i64x2_extract_ll(pair->x.v[0], pair->t.v[0]);
+-  p1[1]=i64x2_extract_ll(pair->x.v[1], pair->t.v[1]);
+-  p1[2]=i64x2_extract_ll(pair->x.v[2], pair->t.v[2]);
+-  p1[3]=i64x2_extract_ll(pair->x.v[3], pair->t.v[3]);
+-  p1[4]=i64x2_extract_ll(pair->x.v[4], pair->t.v[4]);
+-  p1[5]=i64x2_extract_ll(v[0], v[1]);
+-  p1[6]=i64x2_extract_ll(v[2], v[3]);
+-
+-  p2[0]=i64x2_extract_hh(pair->x.v[0], pair->t.v[0]);
+-  p2[1]=i64x2_extract_hh(pair->x.v[1], pair->t.v[1]);
+-  p2[2]=i64x2_extract_hh(pair->x.v[2], pair->t.v[2]);
+-  p2[3]=i64x2_extract_hh(pair->x.v[3], pair->t.v[3]);
+-  p2[4]=i64x2_extract_hh(pair->x.v[4], pair->t.v[4]);
+-  p2[5]=i64x2_extract_hh(v[0], v[1]);
+-  p2[6]=i64x2_extract_hh(v[2], v[3]);
++void pointPairXYT_store(I128 *p1, I128 *p2, PointPairXYT_t *pair) {
++    I128 v[4];
++
++    // Separate a PointPairXYT, where L goes to p1 and H goes to p2
++    v[0] = i64x2_or(pair->y.v[0], i64x2_shl(pair->y.v[1], 51));
++    v[1] = i64x2_or(u64x2_shr(pair->y.v[1], 13), i64x2_shl(pair->y.v[2], 38));
++    v[2] = i64x2_or(u64x2_shr(pair->y.v[2], 26), i64x2_shl(pair->y.v[3], 25));
++    v[3] = i64x2_or(u64x2_shr(pair->y.v[3], 39), i64x2_shl(pair->y.v[4], 12));
++
++    p1[0] = i64x2_extract_ll(pair->x.v[0], pair->t.v[0]);
++    p1[1] = i64x2_extract_ll(pair->x.v[1], pair->t.v[1]);
++    p1[2] = i64x2_extract_ll(pair->x.v[2], pair->t.v[2]);
++    p1[3] = i64x2_extract_ll(pair->x.v[3], pair->t.v[3]);
++    p1[4] = i64x2_extract_ll(pair->x.v[4], pair->t.v[4]);
++    p1[5] = i64x2_extract_ll(v[0], v[1]);
++    p1[6] = i64x2_extract_ll(v[2], v[3]);
++
++    p2[0] = i64x2_extract_hh(pair->x.v[0], pair->t.v[0]);
++    p2[1] = i64x2_extract_hh(pair->x.v[1], pair->t.v[1]);
++    p2[2] = i64x2_extract_hh(pair->x.v[2], pair->t.v[2]);
++    p2[3] = i64x2_extract_hh(pair->x.v[3], pair->t.v[3]);
++    p2[4] = i64x2_extract_hh(pair->x.v[4], pair->t.v[4]);
++    p2[5] = i64x2_extract_hh(v[0], v[1]);
++    p2[6] = i64x2_extract_hh(v[2], v[3]);
+ }
+ 
+-void pointPairXYTZ_loadXYT(PointPairXYTZ_t* pair, I128* p1, I128* p2) {
+-  I128 mask=i64x2_splat(0x7FFFFFFFFFFFFL);
+-
+-  // Construct a PointPairXYTZ with p1(XYT) going to L and p1(XYT) going to H.
+-  // Z is initialized to 1.
+-  pair->y.v[0]=i64x2_extract_ll(p1[5], p2[5]);
+-  pair->y.v[1]=i64x2_extract_hh(p1[5], p2[5]);
+-  pair->y.v[2]=i64x2_extract_ll(p1[6], p2[6]);
+-  pair->y.v[3]=i64x2_extract_hh(p1[6], p2[6]);
+-
+-  pair->y.v[4]=u64x2_shr(pair->y.v[3], 12);
+-  pair->y.v[3]=i64x2_or(u64x2_shr(pair->y.v[2], 25), i64x2_shl(pair->y.v[3], 39));
+-  pair->y.v[2]=i64x2_or(u64x2_shr(pair->y.v[1], 38), i64x2_shl(pair->y.v[2], 26));
+-  pair->y.v[1]=i64x2_or(u64x2_shr(pair->y.v[0], 51), i64x2_shl(pair->y.v[1], 13));
+-
+-  pair->y.v[3]=i64x2_and(pair->y.v[3], mask);
+-  pair->y.v[2]=i64x2_and(pair->y.v[2], mask);
+-  pair->y.v[1]=i64x2_and(pair->y.v[1], mask);
+-  pair->y.v[0]=i64x2_and(pair->y.v[0], mask);
+-
+-  pair->x.v[0]=i64x2_extract_ll(p1[0], p2[0]);
+-  pair->x.v[1]=i64x2_extract_ll(p1[1], p2[1]);
+-  pair->x.v[2]=i64x2_extract_ll(p1[2], p2[2]);
+-  pair->x.v[3]=i64x2_extract_ll(p1[3], p2[3]);
+-  pair->x.v[4]=i64x2_extract_ll(p1[4], p2[4]);
+-
+-  pair->t.v[0]=i64x2_extract_hh(p1[0], p2[0]);
+-  pair->t.v[1]=i64x2_extract_hh(p1[1], p2[1]);
+-  pair->t.v[2]=i64x2_extract_hh(p1[2], p2[2]);
+-  pair->t.v[3]=i64x2_extract_hh(p1[3], p2[3]);
+-  pair->t.v[4]=i64x2_extract_hh(p1[4], p2[4]);
+-
+-  pair->z.v[0]=i64x2_splat(0x6FFFFFFFFFFFAL);
+-  pair->z.v[1]=i64x2_splat(0x0E3FFFFFF3872L);
+-  pair->z.v[2]=i64x2_splat(0x2C77FDF9804D8L);
+-  pair->z.v[3]=i64x2_splat(0x7FCDDE318A4EBL);
+-  pair->z.v[4]=i64x2_splat(0x0FFB9FC862F41L);
++void pointPairXYTZ_loadXYT(PointPairXYTZ_t *pair, I128 *p1, I128 *p2) {
++    I128 mask = i64x2_splat(0x7FFFFFFFFFFFFL);
++
++    // Construct a PointPairXYTZ with p1(XYT) going to L and p1(XYT) going to H.
++    // Z is initialized to 1.
++    pair->y.v[0] = i64x2_extract_ll(p1[5], p2[5]);
++    pair->y.v[1] = i64x2_extract_hh(p1[5], p2[5]);
++    pair->y.v[2] = i64x2_extract_ll(p1[6], p2[6]);
++    pair->y.v[3] = i64x2_extract_hh(p1[6], p2[6]);
++
++    pair->y.v[4] = u64x2_shr(pair->y.v[3], 12);
++    pair->y.v[3] = i64x2_or(u64x2_shr(pair->y.v[2], 25), i64x2_shl(pair->y.v[3], 39));
++    pair->y.v[2] = i64x2_or(u64x2_shr(pair->y.v[1], 38), i64x2_shl(pair->y.v[2], 26));
++    pair->y.v[1] = i64x2_or(u64x2_shr(pair->y.v[0], 51), i64x2_shl(pair->y.v[1], 13));
++
++    pair->y.v[3] = i64x2_and(pair->y.v[3], mask);
++    pair->y.v[2] = i64x2_and(pair->y.v[2], mask);
++    pair->y.v[1] = i64x2_and(pair->y.v[1], mask);
++    pair->y.v[0] = i64x2_and(pair->y.v[0], mask);
++
++    pair->x.v[0] = i64x2_extract_ll(p1[0], p2[0]);
++    pair->x.v[1] = i64x2_extract_ll(p1[1], p2[1]);
++    pair->x.v[2] = i64x2_extract_ll(p1[2], p2[2]);
++    pair->x.v[3] = i64x2_extract_ll(p1[3], p2[3]);
++    pair->x.v[4] = i64x2_extract_ll(p1[4], p2[4]);
++
++    pair->t.v[0] = i64x2_extract_hh(p1[0], p2[0]);
++    pair->t.v[1] = i64x2_extract_hh(p1[1], p2[1]);
++    pair->t.v[2] = i64x2_extract_hh(p1[2], p2[2]);
++    pair->t.v[3] = i64x2_extract_hh(p1[3], p2[3]);
++    pair->t.v[4] = i64x2_extract_hh(p1[4], p2[4]);
++
++    pair->z.v[0] = i64x2_splat(0x6FFFFFFFFFFFAL);
++    pair->z.v[1] = i64x2_splat(0x0E3FFFFFF3872L);
++    pair->z.v[2] = i64x2_splat(0x2C77FDF9804D8L);
++    pair->z.v[3] = i64x2_splat(0x7FCDDE318A4EBL);
++    pair->z.v[4] = i64x2_splat(0x0FFB9FC862F41L);
+ }
+ 
+-void pointPairXYTZ_loadXYTZ(PointPairXYTZ_t* pair, I128* p1, I128* p2) {
+-  // construct a PointPairXYTZ with P1 in L, and P2 in H
+-  pair->x.v[0]=i64x2_extract_ll(p1[0], p2[0]);
+-  pair->x.v[1]=i64x2_extract_ll(p1[1], p2[1]);
+-  pair->x.v[2]=i64x2_extract_ll(p1[2], p2[2]);
+-  pair->x.v[3]=i64x2_extract_ll(p1[3], p2[3]);
+-  pair->x.v[4]=i64x2_extract_ll(p1[4], p2[4]);
+-
+-  pair->t.v[0]=i64x2_extract_hh(p1[0], p2[0]);
+-  pair->t.v[1]=i64x2_extract_hh(p1[1], p2[1]);
+-  pair->t.v[2]=i64x2_extract_hh(p1[2], p2[2]);
+-  pair->t.v[3]=i64x2_extract_hh(p1[3], p2[3]);
+-  pair->t.v[4]=i64x2_extract_hh(p1[4], p2[4]);
+-
+-  pair->y.v[0]=i64x2_extract_ll(p1[5], p2[5]);
+-  pair->y.v[1]=i64x2_extract_ll(p1[6], p2[6]);
+-  pair->y.v[2]=i64x2_extract_ll(p1[7], p2[7]);
+-  pair->y.v[3]=i64x2_extract_ll(p1[8], p2[8]);
+-  pair->y.v[4]=i64x2_extract_ll(p1[9], p2[9]);
+-
+-  pair->z.v[0]=i64x2_extract_hh(p1[5], p2[5]);
+-  pair->z.v[1]=i64x2_extract_hh(p1[6], p2[6]);
+-  pair->z.v[2]=i64x2_extract_hh(p1[7], p2[7]);
+-  pair->z.v[3]=i64x2_extract_hh(p1[8], p2[8]);
+-  pair->z.v[4]=i64x2_extract_hh(p1[9], p2[9]);
++void pointPairXYTZ_loadXYTZ(PointPairXYTZ_t *pair, I128 *p1, I128 *p2) {
++    // construct a PointPairXYTZ with P1 in L, and P2 in H
++    pair->x.v[0] = i64x2_extract_ll(p1[0], p2[0]);
++    pair->x.v[1] = i64x2_extract_ll(p1[1], p2[1]);
++    pair->x.v[2] = i64x2_extract_ll(p1[2], p2[2]);
++    pair->x.v[3] = i64x2_extract_ll(p1[3], p2[3]);
++    pair->x.v[4] = i64x2_extract_ll(p1[4], p2[4]);
++
++    pair->t.v[0] = i64x2_extract_hh(p1[0], p2[0]);
++    pair->t.v[1] = i64x2_extract_hh(p1[1], p2[1]);
++    pair->t.v[2] = i64x2_extract_hh(p1[2], p2[2]);
++    pair->t.v[3] = i64x2_extract_hh(p1[3], p2[3]);
++    pair->t.v[4] = i64x2_extract_hh(p1[4], p2[4]);
++
++    pair->y.v[0] = i64x2_extract_ll(p1[5], p2[5]);
++    pair->y.v[1] = i64x2_extract_ll(p1[6], p2[6]);
++    pair->y.v[2] = i64x2_extract_ll(p1[7], p2[7]);
++    pair->y.v[3] = i64x2_extract_ll(p1[8], p2[8]);
++    pair->y.v[4] = i64x2_extract_ll(p1[9], p2[9]);
++
++    pair->z.v[0] = i64x2_extract_hh(p1[5], p2[5]);
++    pair->z.v[1] = i64x2_extract_hh(p1[6], p2[6]);
++    pair->z.v[2] = i64x2_extract_hh(p1[7], p2[7]);
++    pair->z.v[3] = i64x2_extract_hh(p1[8], p2[8]);
++    pair->z.v[4] = i64x2_extract_hh(p1[9], p2[9]);
+ }
+ 
+-void pointPairXYTZ_loadH_XYTZ(PointPairXYTZ_t* pair, PointPairXYTZ_t* acc, I128* pt) {
+-  // construct a PointPairXYTZ with acc.H in L, and pt in H
+-  pair->x.v[0]=i64x2_extract_hl(acc->x.v[0], pt[0]);
+-  pair->x.v[1]=i64x2_extract_hl(acc->x.v[1], pt[1]);
+-  pair->x.v[2]=i64x2_extract_hl(acc->x.v[2], pt[2]);
+-  pair->x.v[3]=i64x2_extract_hl(acc->x.v[3], pt[3]);
+-  pair->x.v[4]=i64x2_extract_hl(acc->x.v[4], pt[4]);
+-
+-  pair->t.v[0]=i64x2_extract_hh(acc->t.v[0], pt[0]);
+-  pair->t.v[1]=i64x2_extract_hh(acc->t.v[1], pt[1]);
+-  pair->t.v[2]=i64x2_extract_hh(acc->t.v[2], pt[2]);
+-  pair->t.v[3]=i64x2_extract_hh(acc->t.v[3], pt[3]);
+-  pair->t.v[4]=i64x2_extract_hh(acc->t.v[4], pt[4]);
+-
+-  pair->y.v[0]=i64x2_extract_hl(acc->y.v[0], pt[5]);
+-  pair->y.v[1]=i64x2_extract_hl(acc->y.v[1], pt[6]);
+-  pair->y.v[2]=i64x2_extract_hl(acc->y.v[2], pt[7]);
+-  pair->y.v[3]=i64x2_extract_hl(acc->y.v[3], pt[8]);
+-  pair->y.v[4]=i64x2_extract_hl(acc->y.v[4], pt[9]);
+-
+-  pair->z.v[0]=i64x2_extract_hh(acc->z.v[0], pt[5]);
+-  pair->z.v[1]=i64x2_extract_hh(acc->z.v[1], pt[6]);
+-  pair->z.v[2]=i64x2_extract_hh(acc->z.v[2], pt[7]);
+-  pair->z.v[3]=i64x2_extract_hh(acc->z.v[3], pt[8]);
+-  pair->z.v[4]=i64x2_extract_hh(acc->z.v[4], pt[9]);
++void pointPairXYTZ_loadH_XYTZ(PointPairXYTZ_t *pair, PointPairXYTZ_t *acc, I128 *pt) {
++    // construct a PointPairXYTZ with acc.H in L, and pt in H
++    pair->x.v[0] = i64x2_extract_hl(acc->x.v[0], pt[0]);
++    pair->x.v[1] = i64x2_extract_hl(acc->x.v[1], pt[1]);
++    pair->x.v[2] = i64x2_extract_hl(acc->x.v[2], pt[2]);
++    pair->x.v[3] = i64x2_extract_hl(acc->x.v[3], pt[3]);
++    pair->x.v[4] = i64x2_extract_hl(acc->x.v[4], pt[4]);
++
++    pair->t.v[0] = i64x2_extract_hh(acc->t.v[0], pt[0]);
++    pair->t.v[1] = i64x2_extract_hh(acc->t.v[1], pt[1]);
++    pair->t.v[2] = i64x2_extract_hh(acc->t.v[2], pt[2]);
++    pair->t.v[3] = i64x2_extract_hh(acc->t.v[3], pt[3]);
++    pair->t.v[4] = i64x2_extract_hh(acc->t.v[4], pt[4]);
++
++    pair->y.v[0] = i64x2_extract_hl(acc->y.v[0], pt[5]);
++    pair->y.v[1] = i64x2_extract_hl(acc->y.v[1], pt[6]);
++    pair->y.v[2] = i64x2_extract_hl(acc->y.v[2], pt[7]);
++    pair->y.v[3] = i64x2_extract_hl(acc->y.v[3], pt[8]);
++    pair->y.v[4] = i64x2_extract_hl(acc->y.v[4], pt[9]);
++
++    pair->z.v[0] = i64x2_extract_hh(acc->z.v[0], pt[5]);
++    pair->z.v[1] = i64x2_extract_hh(acc->z.v[1], pt[6]);
++    pair->z.v[2] = i64x2_extract_hh(acc->z.v[2], pt[7]);
++    pair->z.v[3] = i64x2_extract_hh(acc->z.v[3], pt[8]);
++    pair->z.v[4] = i64x2_extract_hh(acc->z.v[4], pt[9]);
+ }
+ 
+-void pointPairXYTZ_store(I128* p1, I128* p2, PointPairXYTZ_t* pair) {
+-  // separate a PointPairXYTZ, L goes to p1, H goes to p2
+-  p1[0]=i64x2_extract_ll(pair->x.v[0], pair->t.v[0]);
+-  p1[1]=i64x2_extract_ll(pair->x.v[1], pair->t.v[1]);
+-  p1[2]=i64x2_extract_ll(pair->x.v[2], pair->t.v[2]);
+-  p1[3]=i64x2_extract_ll(pair->x.v[3], pair->t.v[3]);
+-  p1[4]=i64x2_extract_ll(pair->x.v[4], pair->t.v[4]);
+-  p1[5]=i64x2_extract_ll(pair->y.v[0], pair->z.v[0]);
+-  p1[6]=i64x2_extract_ll(pair->y.v[1], pair->z.v[1]);
+-  p1[7]=i64x2_extract_ll(pair->y.v[2], pair->z.v[2]);
+-  p1[8]=i64x2_extract_ll(pair->y.v[3], pair->z.v[3]);
+-  p1[9]=i64x2_extract_ll(pair->y.v[4], pair->z.v[4]);
+-
+-  p2[0]=i64x2_extract_hh(pair->x.v[0], pair->t.v[0]);
+-  p2[1]=i64x2_extract_hh(pair->x.v[1], pair->t.v[1]);
+-  p2[2]=i64x2_extract_hh(pair->x.v[2], pair->t.v[2]);
+-  p2[3]=i64x2_extract_hh(pair->x.v[3], pair->t.v[3]);
+-  p2[4]=i64x2_extract_hh(pair->x.v[4], pair->t.v[4]);
+-  p2[5]=i64x2_extract_hh(pair->y.v[0], pair->z.v[0]);
+-  p2[6]=i64x2_extract_hh(pair->y.v[1], pair->z.v[1]);
+-  p2[7]=i64x2_extract_hh(pair->y.v[2], pair->z.v[2]);
+-  p2[8]=i64x2_extract_hh(pair->y.v[3], pair->z.v[3]);
+-  p2[9]=i64x2_extract_hh(pair->y.v[4], pair->z.v[4]);
++void pointPairXYTZ_store(I128 *p1, I128 *p2, PointPairXYTZ_t *pair) {
++    // separate a PointPairXYTZ, L goes to p1, H goes to p2
++    p1[0] = i64x2_extract_ll(pair->x.v[0], pair->t.v[0]);
++    p1[1] = i64x2_extract_ll(pair->x.v[1], pair->t.v[1]);
++    p1[2] = i64x2_extract_ll(pair->x.v[2], pair->t.v[2]);
++    p1[3] = i64x2_extract_ll(pair->x.v[3], pair->t.v[3]);
++    p1[4] = i64x2_extract_ll(pair->x.v[4], pair->t.v[4]);
++    p1[5] = i64x2_extract_ll(pair->y.v[0], pair->z.v[0]);
++    p1[6] = i64x2_extract_ll(pair->y.v[1], pair->z.v[1]);
++    p1[7] = i64x2_extract_ll(pair->y.v[2], pair->z.v[2]);
++    p1[8] = i64x2_extract_ll(pair->y.v[3], pair->z.v[3]);
++    p1[9] = i64x2_extract_ll(pair->y.v[4], pair->z.v[4]);
++
++    p2[0] = i64x2_extract_hh(pair->x.v[0], pair->t.v[0]);
++    p2[1] = i64x2_extract_hh(pair->x.v[1], pair->t.v[1]);
++    p2[2] = i64x2_extract_hh(pair->x.v[2], pair->t.v[2]);
++    p2[3] = i64x2_extract_hh(pair->x.v[3], pair->t.v[3]);
++    p2[4] = i64x2_extract_hh(pair->x.v[4], pair->t.v[4]);
++    p2[5] = i64x2_extract_hh(pair->y.v[0], pair->z.v[0]);
++    p2[6] = i64x2_extract_hh(pair->y.v[1], pair->z.v[1]);
++    p2[7] = i64x2_extract_hh(pair->y.v[2], pair->z.v[2]);
++    p2[8] = i64x2_extract_hh(pair->y.v[3], pair->z.v[3]);
++    p2[9] = i64x2_extract_hh(pair->y.v[4], pair->z.v[4]);
+ }
+ 
+-void pointPairXYTZ_accumulateXYT_unified(PointPairXYTZ_t* acc, PointPairXYT_t* pt) {
+-  FieldPair_t T0, T1, A, B, C, D, E, F, G, H, k;
+-
+-  // For a better understanding of these assertions, please see SupportingFiles/AssertionChecking.java
+-
+-  // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                   0 <= acc.z <= 3.20*N
+-  //
+-  //                   0 <= pt.x, pt.y, pt.t <= N
+-
+-  // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-madd-2008-hwcd-3
+-  // Assumes acc.z and pt.t have been resolved.
+-  // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
+-
+-  k.v[0]=D2I(f64x2_splat(2251799813643824.0));              // 6042 * R mod P
+-  k.v[1]=D2I(f64x2_splat(1372190158772744.0));
+-  k.v[2]=D2I(f64x2_splat(1196913093420096.0));
+-  k.v[3]=D2I(f64x2_splat(985181756304134.0));
+-  k.v[4]=D2I(f64x2_splat(175725412514789.0));
+-
+-  // compute A
+-  fieldPairSub(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T0, &T0, &multiples[2]);      // twoN
+-  fieldPairSub(&T1, &pt->y, &pt->x);
+-  fieldPairAdd(&T1, &T1, &multiples[1]);      // oneN
+-  fieldPairResolveConvertMul(&A, &T0, &T1);
+-
+-  // compute B
+-  fieldPairAdd(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T1, &pt->y, &pt->x);
+-  fieldPairResolveConvertMul(&B, &T0, &T1);
+-
+-  // compute C and D
+-  fieldPairResolveConvertMul(&C, &acc->t, &pt->t);
+-  fieldPairResolveConvert(&C, &C);
+-  fieldPairMul(&C, &C, &k);
+-  fieldPairAdd(&D, &acc->z, &acc->z);
+-  fieldPairReduce(&D, &D);
+-
+-  // Compute E, F, G, H
+-  fieldPairSub(&E, &B, &A);
+-  fieldPairAdd(&E, &E, &multiples[3]);        // threeN
+-  fieldPairSub(&F, &D, &C);
+-  fieldPairAdd(&F, &F, &multiples[2]);        // twoN
+-  fieldPairAdd(&G, &D, &C);
+-  fieldPairAdd(&H, &B, &A);
+-
+-  // Prep E, F, G, H for multiplies
+-  fieldPairResolveConvert(&E, &E);
+-  fieldPairResolveConvert(&F, &F);
+-  fieldPairResolveConvert(&G, &G);
+-  fieldPairResolveConvert(&H, &H);
+-
+-  // Compute out x, y, t, z
+-  fieldPairMul(&acc->x, &E, &F);
+-  fieldPairMul(&acc->y, &G, &H);
+-  fieldPairMul(&acc->t, &E, &H);
+-  fieldPairMul(&acc->z, &F, &G);
+-
+-  fieldPairReduce(&acc->x, &acc->x);
+-  fieldPairReduce(&acc->y, &acc->y);
+-  fieldPairReduce(&acc->t, &acc->t);
+-  fieldPairResolve(&acc->z, &acc->z);
+-
+-  // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                    0 <= acc.z <= 3.20*N
++void pointPairXYTZ_accumulateXYT_unified(PointPairXYTZ_t *acc, PointPairXYT_t *pt) {
++    FieldPair_t T0, T1, A, B, C, D, E, F, G, H, k;
++
++    // For a better understanding of these assertions, please see
++    // SupportingFiles/AssertionChecking.java
++
++    // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                   0 <= acc.z <= 3.20*N
++    //
++    //                   0 <= pt.x, pt.y, pt.t <= N
++
++    // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-madd-2008-hwcd-3
++    // Assumes acc.z and pt.t have been resolved.
++    // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
++
++    k.v[0] = D2I(f64x2_splat(2251799813643824.0)); // 6042 * R mod P
++    k.v[1] = D2I(f64x2_splat(1372190158772744.0));
++    k.v[2] = D2I(f64x2_splat(1196913093420096.0));
++    k.v[3] = D2I(f64x2_splat(985181756304134.0));
++    k.v[4] = D2I(f64x2_splat(175725412514789.0));
++
++    // compute A
++    fieldPairSub(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T0, &T0, &multiples[2]); // twoN
++    fieldPairSub(&T1, &pt->y, &pt->x);
++    fieldPairAdd(&T1, &T1, &multiples[1]); // oneN
++    fieldPairResolveConvertMul(&A, &T0, &T1);
++
++    // compute B
++    fieldPairAdd(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T1, &pt->y, &pt->x);
++    fieldPairResolveConvertMul(&B, &T0, &T1);
++
++    // compute C and D
++    fieldPairResolveConvertMul(&C, &acc->t, &pt->t);
++    fieldPairResolveConvert(&C, &C);
++    fieldPairMul(&C, &C, &k);
++    fieldPairAdd(&D, &acc->z, &acc->z);
++    fieldPairReduce(&D, &D);
++
++    // Compute E, F, G, H
++    fieldPairSub(&E, &B, &A);
++    fieldPairAdd(&E, &E, &multiples[3]); // threeN
++    fieldPairSub(&F, &D, &C);
++    fieldPairAdd(&F, &F, &multiples[2]); // twoN
++    fieldPairAdd(&G, &D, &C);
++    fieldPairAdd(&H, &B, &A);
++
++    // Prep E, F, G, H for multiplies
++    fieldPairResolveConvert(&E, &E);
++    fieldPairResolveConvert(&F, &F);
++    fieldPairResolveConvert(&G, &G);
++    fieldPairResolveConvert(&H, &H);
++
++    // Compute out x, y, t, z
++    fieldPairMul(&acc->x, &E, &F);
++    fieldPairMul(&acc->y, &G, &H);
++    fieldPairMul(&acc->t, &E, &H);
++    fieldPairMul(&acc->z, &F, &G);
++
++    fieldPairReduce(&acc->x, &acc->x);
++    fieldPairReduce(&acc->y, &acc->y);
++    fieldPairReduce(&acc->t, &acc->t);
++    fieldPairResolve(&acc->z, &acc->z);
++
++    // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                    0 <= acc.z <= 3.20*N
+ }
+ 
+-void pointPairXYTZ_accumulateXYTZ_unified(PointPairXYTZ_t* acc, PointPairXYTZ_t* pt) {
+-  FieldPair_t T0, T1, A, B, C, D, E, F, G, H, k;
+-
+-  // For a better understanding of these assertions, please see SupportingFiles/AssertionChecking.java
+-
+-  // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                   0 <= acc.z <= 3.20*N
+-  //
+-  //                   0 <= pt.x, pt.y, pt.t <= 1.01*N
+-  //                   0 <= pt.z <= 3.20*N
+-
+-  // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-add-2008-hwcd-3
+-  // Assumes acc.z and pt.t have been resolved.
+-  // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
+-
+-  k.v[0]=D2I(f64x2_splat(2251799813643824.0));             // 6042 * R mod P
+-  k.v[1]=D2I(f64x2_splat(1372190158772744.0));
+-  k.v[2]=D2I(f64x2_splat(1196913093420096.0));
+-  k.v[3]=D2I(f64x2_splat(985181756304134.0));
+-  k.v[4]=D2I(f64x2_splat(175725412514789.0));
+-
+-  // compute A
+-  fieldPairSub(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T0, &T0, &multiples[2]);      // twoN
+-  fieldPairSub(&T1, &pt->y, &pt->x);
+-  fieldPairAdd(&T1, &T1, &multiples[2]);      // twoN
+-  fieldPairResolveConvertMul(&A, &T0, &T1);
+-
+-  // compute B
+-  fieldPairAdd(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T1, &pt->y, &pt->x);
+-  fieldPairResolveConvertMul(&B, &T0, &T1);
+-
+-  // compute C and D
+-  fieldPairResolveConvertMul(&C, &acc->t, &pt->t);
+-  fieldPairResolveConvert(&C, &C);
+-  fieldPairMul(&C, &C, &k);
+-  fieldPairResolveConvertMul(&D, &acc->z, &pt->z);
+-  fieldPairAdd(&D, &D, &D);
+-  fieldPairReduce(&D, &D);
+-
+-  // Compute E, F, G, H
+-  fieldPairSub(&E, &B, &A);
+-  fieldPairAdd(&E, &E, &multiples[3]);        // threeN
+-  fieldPairSub(&F, &D, &C);
+-  fieldPairAdd(&F, &F, &multiples[2]);        // twoN
+-  fieldPairAdd(&G, &D, &C);
+-  fieldPairAdd(&H, &B, &A);
+-
+-  // Prep E, F, G, H for multiplies
+-  fieldPairResolveConvert(&E, &E);
+-  fieldPairResolveConvert(&F, &F);
+-  fieldPairResolveConvert(&G, &G);
+-  fieldPairResolveConvert(&H, &H);
+-
+-  // Compute out x, y, t, z
+-  fieldPairMul(&acc->x, &E, &F);
+-  fieldPairMul(&acc->y, &G, &H);
+-  fieldPairMul(&acc->t, &E, &H);
+-  fieldPairMul(&acc->z, &F, &G);
+-
+-  fieldPairReduce(&acc->x, &acc->x);
+-  fieldPairReduce(&acc->y, &acc->y);
+-  fieldPairReduce(&acc->t, &acc->t);
+-  fieldPairResolve(&acc->z, &acc->z);
+-
+-  // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                    0 <= acc.z <= 3.20*N
++void pointPairXYTZ_accumulateXYTZ_unified(PointPairXYTZ_t *acc, PointPairXYTZ_t *pt) {
++    FieldPair_t T0, T1, A, B, C, D, E, F, G, H, k;
++
++    // For a better understanding of these assertions, please see
++    // SupportingFiles/AssertionChecking.java
++
++    // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                   0 <= acc.z <= 3.20*N
++    //
++    //                   0 <= pt.x, pt.y, pt.t <= 1.01*N
++    //                   0 <= pt.z <= 3.20*N
++
++    // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-add-2008-hwcd-3
++    // Assumes acc.z and pt.t have been resolved.
++    // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
++
++    k.v[0] = D2I(f64x2_splat(2251799813643824.0)); // 6042 * R mod P
++    k.v[1] = D2I(f64x2_splat(1372190158772744.0));
++    k.v[2] = D2I(f64x2_splat(1196913093420096.0));
++    k.v[3] = D2I(f64x2_splat(985181756304134.0));
++    k.v[4] = D2I(f64x2_splat(175725412514789.0));
++
++    // compute A
++    fieldPairSub(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T0, &T0, &multiples[2]); // twoN
++    fieldPairSub(&T1, &pt->y, &pt->x);
++    fieldPairAdd(&T1, &T1, &multiples[2]); // twoN
++    fieldPairResolveConvertMul(&A, &T0, &T1);
++
++    // compute B
++    fieldPairAdd(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T1, &pt->y, &pt->x);
++    fieldPairResolveConvertMul(&B, &T0, &T1);
++
++    // compute C and D
++    fieldPairResolveConvertMul(&C, &acc->t, &pt->t);
++    fieldPairResolveConvert(&C, &C);
++    fieldPairMul(&C, &C, &k);
++    fieldPairResolveConvertMul(&D, &acc->z, &pt->z);
++    fieldPairAdd(&D, &D, &D);
++    fieldPairReduce(&D, &D);
++
++    // Compute E, F, G, H
++    fieldPairSub(&E, &B, &A);
++    fieldPairAdd(&E, &E, &multiples[3]); // threeN
++    fieldPairSub(&F, &D, &C);
++    fieldPairAdd(&F, &F, &multiples[2]); // twoN
++    fieldPairAdd(&G, &D, &C);
++    fieldPairAdd(&H, &B, &A);
++
++    // Prep E, F, G, H for multiplies
++    fieldPairResolveConvert(&E, &E);
++    fieldPairResolveConvert(&F, &F);
++    fieldPairResolveConvert(&G, &G);
++    fieldPairResolveConvert(&H, &H);
++
++    // Compute out x, y, t, z
++    fieldPairMul(&acc->x, &E, &F);
++    fieldPairMul(&acc->y, &G, &H);
++    fieldPairMul(&acc->t, &E, &H);
++    fieldPairMul(&acc->z, &F, &G);
++
++    fieldPairReduce(&acc->x, &acc->x);
++    fieldPairReduce(&acc->y, &acc->y);
++    fieldPairReduce(&acc->t, &acc->t);
++    fieldPairResolve(&acc->z, &acc->z);
++
++    // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                    0 <= acc.z <= 3.20*N
+ }
+ 
+-void pointPairXYTZ_accumulateXYT(PointPairXYTZ_t* acc, PointPairXYT_t* pt) {
+-  FieldPair_t T0, T1, A, B, C, D, E, F, G, H, Z;
+-
+-  // For a better understanding of these assertions, please see SupportingFiles/AssertionChecking.java
+-
+-  // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                   0 <= acc.z <= 3.20*N
+-  //
+-  //                   0 <= pt.x, pt.y, pt.t <= N
+-
+-  // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-madd-2008-hwcd-4
+-
+-  // Assumes acc.z and pt.t have been resolved.
+-  // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
+-
+-  // compute A
+-  fieldPairSub(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T0, &T0, &multiples[2]);      // twoN
+-  fieldPairAdd(&T1, &pt->y, &pt->x);
+-  fieldPairResolveConvertMul(&A, &T0, &T1);
+-
+-  // compute B
+-  fieldPairAdd(&T0, &acc->y, &acc->x);
+-  fieldPairSub(&T1, &pt->y, &pt->x);
+-  fieldPairAdd(&T1, &T1, &multiples[1]);      // oneN
+-  fieldPairResolveConvertMul(&B, &T0, &T1);
+-
+-  // compute C, D
+-  fieldPairConvertMul(&C, &acc->z, &pt->t);
+-  fieldPairAdd(&C, &C, &C);
+-  fieldPairAdd(&D, &acc->t, &acc->t);
+-
+-  // Compute E, F, G, H
+-  fieldPairAdd(&E, &D, &C);
+-  fieldPairSub(&F, &B, &A);
+-  fieldPairAdd(&F, &F, &multiples[2]);        // twoN
+-  fieldPairAdd(&G, &B, &A);
+-  fieldPairSub(&H, &D, &C);
+-  fieldPairAdd(&H, &H, &multiples[3]);        // threeN
+-
+-  // Prep E, F, G, H for multiplies
+-  fieldPairResolveConvert(&E, &E);
+-  fieldPairResolveConvert(&F, &F);
+-  fieldPairResolveConvert(&G, &G);
+-  fieldPairResolveConvert(&H, &H);
+-
+-  fieldPairMul(&Z, &F, &G);
+-  if((i64x2_extract_l(Z.v[0]) & 0x7FFFFFFFFFF0L)==0 || (i64x2_extract_h(Z.v[0]) & 0x7FFFFFFFFFF0L)==0) {
+-    // rather than checking is Z is some multiply of P, we just check some bits in the low word,
+-    // if they are all zero, we just play it safe and call the unified code.  Unrequired calls should be
+-    // very rare.
+-
+-    pointPairXYTZ_accumulateXYT_unified(acc, pt);
+-    return;
+-  }
+-
+-  // Compute x, y, t and z
+-  fieldPairMul(&acc->x, &E, &F);
+-  fieldPairMul(&acc->y, &G, &H);
+-  fieldPairMul(&acc->t, &E, &H);
+-
+-  fieldPairReduce(&acc->x, &acc->x);
+-  fieldPairReduce(&acc->y, &acc->y);
+-  fieldPairReduce(&acc->t, &acc->t);
+-  fieldPairResolve(&acc->z, &Z);
+-
+-  // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                    0 <= acc.z <= 3.20*N
++void pointPairXYTZ_accumulateXYT(PointPairXYTZ_t *acc, PointPairXYT_t *pt) {
++    FieldPair_t T0, T1, A, B, C, D, E, F, G, H, Z;
++
++    // For a better understanding of these assertions, please see
++    // SupportingFiles/AssertionChecking.java
++
++    // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                   0 <= acc.z <= 3.20*N
++    //
++    //                   0 <= pt.x, pt.y, pt.t <= N
++
++    // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-madd-2008-hwcd-4
++
++    // Assumes acc.z and pt.t have been resolved.
++    // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
++
++    // compute A
++    fieldPairSub(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T0, &T0, &multiples[2]); // twoN
++    fieldPairAdd(&T1, &pt->y, &pt->x);
++    fieldPairResolveConvertMul(&A, &T0, &T1);
++
++    // compute B
++    fieldPairAdd(&T0, &acc->y, &acc->x);
++    fieldPairSub(&T1, &pt->y, &pt->x);
++    fieldPairAdd(&T1, &T1, &multiples[1]); // oneN
++    fieldPairResolveConvertMul(&B, &T0, &T1);
++
++    // compute C, D
++    fieldPairConvertMul(&C, &acc->z, &pt->t);
++    fieldPairAdd(&C, &C, &C);
++    fieldPairAdd(&D, &acc->t, &acc->t);
++
++    // Compute E, F, G, H
++    fieldPairAdd(&E, &D, &C);
++    fieldPairSub(&F, &B, &A);
++    fieldPairAdd(&F, &F, &multiples[2]); // twoN
++    fieldPairAdd(&G, &B, &A);
++    fieldPairSub(&H, &D, &C);
++    fieldPairAdd(&H, &H, &multiples[3]); // threeN
++
++    // Prep E, F, G, H for multiplies
++    fieldPairResolveConvert(&E, &E);
++    fieldPairResolveConvert(&F, &F);
++    fieldPairResolveConvert(&G, &G);
++    fieldPairResolveConvert(&H, &H);
++
++    fieldPairMul(&Z, &F, &G);
++    if ((i64x2_extract_l(Z.v[0]) & 0x7FFFFFFFFFF0L) == 0 ||
++        (i64x2_extract_h(Z.v[0]) & 0x7FFFFFFFFFF0L) == 0) {
++        // rather than checking is Z is some multiply of P, we just check some bits in the low word,
++        // if they are all zero, we just play it safe and call the unified code.  Unrequired calls
++        // should be very rare.
++
++        pointPairXYTZ_accumulateXYT_unified(acc, pt);
++        return;
++    }
++
++    // Compute x, y, t and z
++    fieldPairMul(&acc->x, &E, &F);
++    fieldPairMul(&acc->y, &G, &H);
++    fieldPairMul(&acc->t, &E, &H);
++
++    fieldPairReduce(&acc->x, &acc->x);
++    fieldPairReduce(&acc->y, &acc->y);
++    fieldPairReduce(&acc->t, &acc->t);
++    fieldPairResolve(&acc->z, &Z);
++
++    // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                    0 <= acc.z <= 3.20*N
+ }
+ 
+-void pointPairXYTZ_accumulateXYTZ(PointPairXYTZ_t* acc, PointPairXYTZ_t* pt) {
+-  FieldPair_t T0, T1, A, B, C, D, E, F, G, H, Z;
+-
+-  // For a better understanding of these assertions, please see SupportingFiles/AssertionChecking.java
+-
+-  // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                   0 <= acc.z <= 3.20*N
+-  //
+-  //                   0 <= pt.x, pt.y, pt.t <= 1.01*N
+-  //                   0 <= pt.z <= 3.20*N
+-
+-  // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-add-2008-hwcd-4
+-  // Assumes acc.z and pt.t have been resolved.
+-  // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
+-
+-  // compute A
+-  fieldPairSub(&T0, &acc->y, &acc->x);
+-  fieldPairAdd(&T0, &T0, &multiples[2]);      // twoN
+-  fieldPairAdd(&T1, &pt->y, &pt->x);
+-  fieldPairResolveConvertMul(&A, &T0, &T1);
+-
+-  // compute B
+-  fieldPairAdd(&T0, &acc->y, &acc->x);
+-  fieldPairSub(&T1, &pt->y, &pt->x);
+-  fieldPairAdd(&T1, &T1, &multiples[2]);      // twoN
+-  fieldPairResolveConvertMul(&B, &T0, &T1);
+-
+-  // compute C, D
+-  fieldPairResolveConvertMul(&C, &acc->z, &pt->t);
+-  fieldPairAdd(&C, &C, &C);
+-  fieldPairResolveConvertMul(&D, &acc->t, &pt->z);
+-  fieldPairAdd(&D, &D, &D);
+-
+-  // Compute E, F, G, H
+-  fieldPairAdd(&E, &D, &C);
+-  fieldPairSub(&F, &B, &A);
+-  fieldPairAdd(&F, &F, &multiples[2]);        // twoN
+-  fieldPairAdd(&G, &B, &A);
+-  fieldPairSub(&H, &D, &C);
+-  fieldPairAdd(&H, &H, &multiples[3]);        // threeN
+-
+-  // Prep E, F, G, H for multiplies
+-  fieldPairResolveConvert(&E, &E);
+-  fieldPairResolveConvert(&F, &F);
+-  fieldPairResolveConvert(&G, &G);
+-  fieldPairResolveConvert(&H, &H);
+-
+-  fieldPairMul(&Z, &F, &G);
+-  if((i64x2_extract_l(Z.v[0]) & 0x7FFFFFFFFFF0L)==0 || (i64x2_extract_h(Z.v[0]) & 0x7FFFFFFFFFF0L)==0) {
+-    // rather than checking is Z is some multiply of P, we just check some bits in the low word,
+-    // if they are all zero, we just play it safe and call the unified code.  Calls that are not
+-    // requiredshould be very rare.
+-    pointPairXYTZ_accumulateXYTZ_unified(acc, pt);
+-    return;
+-  }
+-
+-  // Compute x, y, t and z
+-  fieldPairMul(&acc->x, &E, &F);
+-  fieldPairMul(&acc->y, &G, &H);
+-  fieldPairMul(&acc->t, &E, &H);
+-
+-  fieldPairReduce(&acc->x, &acc->x);
+-  fieldPairReduce(&acc->y, &acc->y);
+-  fieldPairReduce(&acc->t, &acc->t);
+-  fieldPairResolve(&acc->z, &Z);
+-
+-  // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
+-  //                    0 <= acc.z <= 3.20*N
++void pointPairXYTZ_accumulateXYTZ(PointPairXYTZ_t *acc, PointPairXYTZ_t *pt) {
++    FieldPair_t T0, T1, A, B, C, D, E, F, G, H, Z;
++
++    // For a better understanding of these assertions, please see
++    // SupportingFiles/AssertionChecking.java
++
++    // Input assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                   0 <= acc.z <= 3.20*N
++    //
++    //                   0 <= pt.x, pt.y, pt.t <= 1.01*N
++    //                   0 <= pt.z <= 3.20*N
++
++    // https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html#addition-add-2008-hwcd-4
++    // Assumes acc.z and pt.t have been resolved.
++    // Output: acc.z is resolved, acc.x, acc.y, acc.t are not resolved
++
++    // compute A
++    fieldPairSub(&T0, &acc->y, &acc->x);
++    fieldPairAdd(&T0, &T0, &multiples[2]); // twoN
++    fieldPairAdd(&T1, &pt->y, &pt->x);
++    fieldPairResolveConvertMul(&A, &T0, &T1);
++
++    // compute B
++    fieldPairAdd(&T0, &acc->y, &acc->x);
++    fieldPairSub(&T1, &pt->y, &pt->x);
++    fieldPairAdd(&T1, &T1, &multiples[2]); // twoN
++    fieldPairResolveConvertMul(&B, &T0, &T1);
++
++    // compute C, D
++    fieldPairResolveConvertMul(&C, &acc->z, &pt->t);
++    fieldPairAdd(&C, &C, &C);
++    fieldPairResolveConvertMul(&D, &acc->t, &pt->z);
++    fieldPairAdd(&D, &D, &D);
++
++    // Compute E, F, G, H
++    fieldPairAdd(&E, &D, &C);
++    fieldPairSub(&F, &B, &A);
++    fieldPairAdd(&F, &F, &multiples[2]); // twoN
++    fieldPairAdd(&G, &B, &A);
++    fieldPairSub(&H, &D, &C);
++    fieldPairAdd(&H, &H, &multiples[3]); // threeN
++
++    // Prep E, F, G, H for multiplies
++    fieldPairResolveConvert(&E, &E);
++    fieldPairResolveConvert(&F, &F);
++    fieldPairResolveConvert(&G, &G);
++    fieldPairResolveConvert(&H, &H);
++
++    fieldPairMul(&Z, &F, &G);
++    if ((i64x2_extract_l(Z.v[0]) & 0x7FFFFFFFFFF0L) == 0 ||
++        (i64x2_extract_h(Z.v[0]) & 0x7FFFFFFFFFF0L) == 0) {
++        // rather than checking is Z is some multiply of P, we just check some bits in the low word,
++        // if they are all zero, we just play it safe and call the unified code.  Calls that are not
++        // requiredshould be very rare.
++        pointPairXYTZ_accumulateXYTZ_unified(acc, pt);
++        return;
++    }
++
++    // Compute x, y, t and z
++    fieldPairMul(&acc->x, &E, &F);
++    fieldPairMul(&acc->y, &G, &H);
++    fieldPairMul(&acc->t, &E, &H);
++
++    fieldPairReduce(&acc->x, &acc->x);
++    fieldPairReduce(&acc->y, &acc->y);
++    fieldPairReduce(&acc->t, &acc->t);
++    fieldPairResolve(&acc->z, &Z);
++
++    // Output assertion:  0 <= acc.x, acc.y, acc.t <= 1.01*N
++    //                    0 <= acc.z <= 3.20*N
+ }
+diff --git a/yrrid/EC.h b/yrrid/EC.h
+old mode 100644
+new mode 100755
+index b666ee8..879d8d1
+--- a/yrrid/EC.h
++++ b/yrrid/EC.h
+@@ -8,19 +8,26 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-void pointXYT_prepare(I128* r, I128* pt, bool negate);                                        // output XYT (7x I128)
+-void pointXYTZ_zero(I128* r);                                                                 // output XYTZ (10x I128)
+-void pointXYTZ_prepare(I128* r, I128* pt, bool negate);                                       // output XYTZ (10x I128)
++void pointXYT_prepare(I128 *r, I128 *pt, bool negate);  // output XYT (7x I128)
++void pointXYTZ_zero(I128 *r);                           // output XYTZ (10x I128)
++void pointXYTZ_prepare(I128 *r, I128 *pt, bool negate); // output XYTZ (10x I128)
+ 
+-void pointPairXYT_load(PointPairXYT_t* pair, I128* p1, I128* p2);                             // load XYT : XYT (7x I128) -> PointPairXYT
+-void pointPairXYT_store(I128* p1, I128* p2, PointPairXYT_t* pair);                            // store PointPairXYT -> XYZ : XYZ (7x I128)
++void pointPairXYT_load(PointPairXYT_t *pair, I128 *p1,
++                       I128 *p2); // load XYT : XYT (7x I128) -> PointPairXYT
++void pointPairXYT_store(I128 *p1, I128 *p2,
++                        PointPairXYT_t *pair); // store PointPairXYT -> XYZ : XYZ (7x I128)
+ 
+-void pointPairXYTZ_loadXYT(PointPairXYTZ_t* pair, I128* p1, I128* p2);                        // load XYT : XYT (7x I128) -> PointPairXYTZ (Z initialed to 1)
+-void pointPairXYTZ_loadXYTZ(PointPairXYTZ_t* pair, I128* p1, I128* p2);                       // load XYTZ : XYTZ (10x I128) -> PointPairXYTZ
+-void pointPairXYTZ_loadH_XYTZ(PointPairXYTZ_t* pair, PointPairXYTZ_t* acc, I128* pt);         // load acc.H : XYTZ (10x I128) -> PointPairXYTZ
+-void pointPairXYTZ_store(I128* p1, I128* p2, PointPairXYTZ_t* pair);                          // store PointPairXYTZ -> XYTZ : XYTZ (10x I128)
++void pointPairXYTZ_loadXYT(
++    PointPairXYTZ_t *pair, I128 *p1,
++    I128 *p2); // load XYT : XYT (7x I128) -> PointPairXYTZ (Z initialed to 1)
++void pointPairXYTZ_loadXYTZ(PointPairXYTZ_t *pair, I128 *p1,
++                            I128 *p2); // load XYTZ : XYTZ (10x I128) -> PointPairXYTZ
++void pointPairXYTZ_loadH_XYTZ(PointPairXYTZ_t *pair, PointPairXYTZ_t *acc,
++                              I128 *pt); // load acc.H : XYTZ (10x I128) -> PointPairXYTZ
++void pointPairXYTZ_store(I128 *p1, I128 *p2,
++                         PointPairXYTZ_t *pair); // store PointPairXYTZ -> XYTZ : XYTZ (10x I128)
+ 
+-void pointPairXYTZ_accumulateXYT_unified(PointPairXYTZ_t* acc, PointPairXYT_t* pt);
+-void pointPairXYTZ_accumulateXYTZ_unified(PointPairXYTZ_t* acc, PointPairXYTZ_t* pt);
+-void pointPairXYTZ_accumulateXYT(PointPairXYTZ_t* acc, PointPairXYT_t* pt);
+-void pointPairXYTZ_accumulateXYTZ(PointPairXYTZ_t* acc, PointPairXYTZ_t* pt);
++void pointPairXYTZ_accumulateXYT_unified(PointPairXYTZ_t *acc, PointPairXYT_t *pt);
++void pointPairXYTZ_accumulateXYTZ_unified(PointPairXYTZ_t *acc, PointPairXYTZ_t *pt);
++void pointPairXYTZ_accumulateXYT(PointPairXYTZ_t *acc, PointPairXYT_t *pt);
++void pointPairXYTZ_accumulateXYTZ(PointPairXYTZ_t *acc, PointPairXYTZ_t *pt);
+diff --git a/yrrid/FieldInv.c b/yrrid/FieldInv.c
+old mode 100644
+new mode 100755
+index 33eac5b..1f35d49
+--- a/yrrid/FieldInv.c
++++ b/yrrid/FieldInv.c
+@@ -10,148 +10,160 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-static inline void field256FromFieldPairL(Field256_t* f, FieldPair_t* fp) {
+-  uint64_t v0, v1, v2, v3, v4;
+-
+-  // input assertion: fp has been resolved
+-  v0=i64x2_extract_l(fp->v[0]);
+-  v1=i64x2_extract_l(fp->v[1]);
+-  v2=i64x2_extract_l(fp->v[2]);
+-  v3=i64x2_extract_l(fp->v[3]);
+-  v4=i64x2_extract_l(fp->v[4]);
+-
+-  f->f0=(v1<<51) | v0;
+-  f->f1=(v2<<38) | (v1>>13);
+-  f->f2=(v3<<25) | (v2>>26);
+-  f->f3=(v4<<12) | (v3>>39);
++static inline void field256FromFieldPairL(Field256_t *f, FieldPair_t *fp) {
++    uint64_t v0, v1, v2, v3, v4;
++
++    // input assertion: fp has been resolved
++    v0 = i64x2_extract_l(fp->v[0]);
++    v1 = i64x2_extract_l(fp->v[1]);
++    v2 = i64x2_extract_l(fp->v[2]);
++    v3 = i64x2_extract_l(fp->v[3]);
++    v4 = i64x2_extract_l(fp->v[4]);
++
++    f->f0 = (v1 << 51) | v0;
++    f->f1 = (v2 << 38) | (v1 >> 13);
++    f->f2 = (v3 << 25) | (v2 >> 26);
++    f->f3 = (v4 << 12) | (v3 >> 39);
+ }
+ 
+-static inline void field256ToFieldPair(FieldPair_t* fp, Field256_t* f) {
+-  I128 mask=i64x2_splat(0x7FFFFFFFFFFFFL);
++static inline void field256ToFieldPair(FieldPair_t *fp, Field256_t *f) {
++    I128 mask = i64x2_splat(0x7FFFFFFFFFFFFL);
+ 
+-  fp->v[0]=i64x2_splat(f->f0);
+-  fp->v[1]=i64x2_splat(f->f1);
+-  fp->v[2]=i64x2_splat(f->f2);
+-  fp->v[3]=i64x2_splat(f->f3);
++    fp->v[0] = i64x2_splat(f->f0);
++    fp->v[1] = i64x2_splat(f->f1);
++    fp->v[2] = i64x2_splat(f->f2);
++    fp->v[3] = i64x2_splat(f->f3);
+ 
+-  fp->v[4]=u64x2_shr(fp->v[3], 12);
+-  fp->v[3]=i64x2_or(u64x2_shr(fp->v[2], 25), i64x2_shl(fp->v[3], 39));
+-  fp->v[2]=i64x2_or(u64x2_shr(fp->v[1], 38), i64x2_shl(fp->v[2], 26));
+-  fp->v[1]=i64x2_or(u64x2_shr(fp->v[0], 51), i64x2_shl(fp->v[1], 13));
++    fp->v[4] = u64x2_shr(fp->v[3], 12);
++    fp->v[3] = i64x2_or(u64x2_shr(fp->v[2], 25), i64x2_shl(fp->v[3], 39));
++    fp->v[2] = i64x2_or(u64x2_shr(fp->v[1], 38), i64x2_shl(fp->v[2], 26));
++    fp->v[1] = i64x2_or(u64x2_shr(fp->v[0], 51), i64x2_shl(fp->v[1], 13));
+ 
+-  fp->v[3]=i64x2_and(fp->v[3], mask);
+-  fp->v[2]=i64x2_and(fp->v[2], mask);
+-  fp->v[1]=i64x2_and(fp->v[1], mask);
+-  fp->v[0]=i64x2_and(fp->v[0], mask);
++    fp->v[3] = i64x2_and(fp->v[3], mask);
++    fp->v[2] = i64x2_and(fp->v[2], mask);
++    fp->v[1] = i64x2_and(fp->v[1], mask);
++    fp->v[0] = i64x2_and(fp->v[0], mask);
+ }
+ 
+-static inline uint64_t field256LimbOR(Field256_t* f) {
+-  return f->f0 | f->f1 | f->f2 | f->f3;
+-}
++static inline uint64_t field256LimbOR(Field256_t *f) { return f->f0 | f->f1 | f->f2 | f->f3; }
+ 
+-static inline void field256SetN(Field256_t* f) {
+-  f->f0=0x0a11800000000001L;
+-  f->f1=0x59aa76fed0000001L;
+-  f->f2=0x60b44d1e5c37b001L;
+-  f->f3=0x12ab655e9a2ca556L;
++static inline void field256SetN(Field256_t *f) {
++    f->f0 = 0x0a11800000000001L;
++    f->f1 = 0x59aa76fed0000001L;
++    f->f2 = 0x60b44d1e5c37b001L;
++    f->f3 = 0x12ab655e9a2ca556L;
+ }
+ 
+-static inline void field256ShiftRightOne(Field256_t* f) {
+-  f->f0=(f->f0 >> 1) + (f->f1 << 63);
+-  f->f1=(f->f1 >> 1) + (f->f2 << 63);
+-  f->f2=(f->f2 >> 1) + (f->f3 << 63);
+-  f->f3=f->f3 >> 1;
++static inline void field256ShiftRightOne(Field256_t *f) {
++    f->f0 = (f->f0 >> 1) + (f->f1 << 63);
++    f->f1 = (f->f1 >> 1) + (f->f2 << 63);
++    f->f2 = (f->f2 >> 1) + (f->f3 << 63);
++    f->f3 = f->f3 >> 1;
+ }
+ 
+-static inline void field256AddN(Field256_t* f) {
+-  uint64_t s0, s1, s2, s3;
++static inline void field256AddN(Field256_t *f) {
++    uint64_t s0, s1, s2, s3;
+ 
+-  s0=f->f0 + 0x0a11800000000001L;
+-  s1=f->f1 + 0x59aa76fed0000001L;
+-  s2=f->f2 + 0x60b44d1e5c37b001L;
+-  s3=f->f3 + 0x12ab655e9a2ca556L;
++    s0 = f->f0 + 0x0a11800000000001L;
++    s1 = f->f1 + 0x59aa76fed0000001L;
++    s2 = f->f2 + 0x60b44d1e5c37b001L;
++    s3 = f->f3 + 0x12ab655e9a2ca556L;
+ 
+-  f->f3=s3 + (s2 < f->f2 ? 1 : 0);
+-  f->f2=s2 + (s1 < f->f1 ? 1 : 0);
+-  f->f1=s1 + (s0 < f->f0 ? 1 : 0);
+-  f->f0=s0;
++    f->f3 = s3 + (s2 < f->f2 ? 1 : 0);
++    f->f2 = s2 + (s1 < f->f1 ? 1 : 0);
++    f->f1 = s1 + (s0 < f->f0 ? 1 : 0);
++    f->f0 = s0;
+ }
+ 
+-static inline bool field256Sub(Field256_t* r, Field256_t* a, Field256_t* b) {
+-  uint64_t s0, s1, s2, s3;
+-  uint64_t c0, c1, c2;
+-  bool     c3;
++static inline bool field256Sub(Field256_t *r, Field256_t *a, Field256_t *b) {
++    uint64_t s0, s1, s2, s3;
++    uint64_t c0, c1, c2;
++    bool c3;
+ 
+-  s0=a->f0 + ~b->f0;
+-  s1=a->f1 + ~b->f1;
+-  s2=a->f2 + ~b->f2;
+-  s3=a->f3 + ~b->f3;
++    s0 = a->f0 + ~b->f0;
++    s1 = a->f1 + ~b->f1;
++    s2 = a->f2 + ~b->f2;
++    s3 = a->f3 + ~b->f3;
+ 
+-  c0=(s0+1 <= a->f0) ? 1 : 0;
+-  c1=(s1 < a->f1 || s1+c0 < c0) ? 1 : 0;
+-  c2=(s2 < a->f2 || s2+c1 < c1) ? 1 : 0;
+-  c3=s3 < a->f3 || s3+c2 < c2;
++    c0 = (s0 + 1 <= a->f0) ? 1 : 0;
++    c1 = (s1 < a->f1 || s1 + c0 < c0) ? 1 : 0;
++    c2 = (s2 < a->f2 || s2 + c1 < c1) ? 1 : 0;
++    c3 = s3 < a->f3 || s3 + c2 < c2;
+ 
+-  r->f0 = s0 + 1;
+-  r->f1 = s1 + c0;
+-  r->f2 = s2 + c1;
+-  r->f3 = s3 + c2;
++    r->f0 = s0 + 1;
++    r->f1 = s1 + c0;
++    r->f2 = s2 + c1;
++    r->f3 = s3 + c2;
+ 
+-  return c3;
++    return c3;
+ }
+ 
+-static inline bool field256Greater(Field256_t* a, Field256_t* b) {
+-  if(a->f3 > b->f3) return true;
+-  if(a->f3 < b->f3) return false;
+-  if(a->f2 > b->f2) return true;
+-  if(a->f2 < b->f2) return false;
+-  if(a->f1 > b->f1) return true;
+-  if(a->f1 < b->f1) return false;
+-  return a->f0 > b->f0;
++static inline bool field256Greater(Field256_t *a, Field256_t *b) {
++    if (a->f3 > b->f3)
++        return true;
++    if (a->f3 < b->f3)
++        return false;
++    if (a->f2 > b->f2)
++        return true;
++    if (a->f2 < b->f2)
++        return false;
++    if (a->f1 > b->f1)
++        return true;
++    if (a->f1 < b->f1)
++        return false;
++    return a->f0 > b->f0;
+ }
+ 
+-static inline void field256Swap(Field256_t* a, Field256_t* b) {
+-  uint64_t swap;
+-
+-  swap=a->f0; a->f0=b->f0; b->f0=swap;
+-  swap=a->f1; a->f1=b->f1; b->f1=swap;
+-  swap=a->f2; a->f2=b->f2; b->f2=swap;
+-  swap=a->f3; a->f3=b->f3; b->f3=swap;
++static inline void field256Swap(Field256_t *a, Field256_t *b) {
++    uint64_t swap;
++
++    swap = a->f0;
++    a->f0 = b->f0;
++    b->f0 = swap;
++    swap = a->f1;
++    a->f1 = b->f1;
++    b->f1 = swap;
++    swap = a->f2;
++    a->f2 = b->f2;
++    b->f2 = swap;
++    swap = a->f3;
++    a->f3 = b->f3;
++    b->f3 = swap;
+ }
+ 
+-void fieldPairInvL(FieldPair_t* r, FieldPair_t* f) {
+-  Field256_t  A, B;
+-  Field256_t  T0={1, 0, 0, 0}, T1={0, 0, 0, 0};
+-  FieldPair_t local, rInv;
+-
+-  rInv.v[0]=D2I(f64x2_splat(1612108321904644.0));     // rInv mod P
+-  rInv.v[1]=D2I(f64x2_splat(1509903170359368.0));
+-  rInv.v[2]=D2I(f64x2_splat(1570590048187764.0));
+-  rInv.v[3]=D2I(f64x2_splat(48943389467175.0));
+-  rInv.v[4]=D2I(f64x2_splat(270893018534424.0));
+-
+-  fieldPairResolveConvert(&local, f);
+-  fieldPairMul(&local, &local, &rInv);
+-
+-  fieldPairResolve(&local, &local);
+-  field256FromFieldPairL(&A, &local);
+-  field256SetN(&B);
+-
+-  while(field256LimbOR(&A)!=0) {
+-    if((A.f0 & 0x01)!=0) {
+-      if(field256Greater(&B, &A)) {
+-        field256Swap(&A, &B);
+-        field256Swap(&T0, &T1);
+-      }
+-      field256Sub(&A, &A, &B);
+-      if(!field256Sub(&T0, &T0, &T1))
+-        field256AddN(&T0);
++void fieldPairInvL(FieldPair_t *r, FieldPair_t *f) {
++    Field256_t A, B;
++    Field256_t T0 = {1, 0, 0, 0}, T1 = {0, 0, 0, 0};
++    FieldPair_t local, rInv;
++
++    rInv.v[0] = D2I(f64x2_splat(1612108321904644.0)); // rInv mod P
++    rInv.v[1] = D2I(f64x2_splat(1509903170359368.0));
++    rInv.v[2] = D2I(f64x2_splat(1570590048187764.0));
++    rInv.v[3] = D2I(f64x2_splat(48943389467175.0));
++    rInv.v[4] = D2I(f64x2_splat(270893018534424.0));
++
++    fieldPairResolveConvert(&local, f);
++    fieldPairMul(&local, &local, &rInv);
++
++    fieldPairResolve(&local, &local);
++    field256FromFieldPairL(&A, &local);
++    field256SetN(&B);
++
++    while (field256LimbOR(&A) != 0) {
++        if ((A.f0 & 0x01) != 0) {
++            if (field256Greater(&B, &A)) {
++                field256Swap(&A, &B);
++                field256Swap(&T0, &T1);
++            }
++            field256Sub(&A, &A, &B);
++            if (!field256Sub(&T0, &T0, &T1))
++                field256AddN(&T0);
++        }
++        field256ShiftRightOne(&A);
++        if ((T0.f0 & 0x01) != 0)
++            field256AddN(&T0);
++        field256ShiftRightOne(&T0);
+     }
+-    field256ShiftRightOne(&A);
+-    if((T0.f0 & 0x01)!=0)
+-      field256AddN(&T0);
+-    field256ShiftRightOne(&T0);
+-  }
+ 
+-  field256ToFieldPair(r, &T1);
++    field256ToFieldPair(r, &T1);
+ }
+diff --git a/yrrid/FieldPair.c b/yrrid/FieldPair.c
+old mode 100644
+new mode 100755
+index 6633133..bbc3ec8
+--- a/yrrid/FieldPair.c
++++ b/yrrid/FieldPair.c
+@@ -9,514 +9,553 @@ Author(s):  Niall Emmart
+ ***/
+ 
+ #if defined(WASM)
+-  #define I(l, h) (__u64x2){l, h}
++#define I(l, h)                                                                                    \
++    (__u64x2) { l, h }
+ #endif
+ 
+ #if defined(X86)
+-  #define I(l, h) l, h
++#define I(l, h) l, h
+ #endif
+ 
+-FieldPair_t lMultiples[7]={
+-  {I(0x0000000000000L, 0L), I(0x0000000000000L, 0L), I(0x0000000000000L, 0L), I(0x0000000000000L, 0L), I(0x0000000000000L, 0L)},
+-  {I(0x1800000000001L, 0L), I(0x7DA0000002142L, 0L), I(0x0DEC00566A9DBL, 0L), I(0x2AB305A268F2EL, 0L), I(0x12AB655E9A2CAL, 0L)},
+-  {I(0x3000000000002L, 0L), I(0x7B40000004284L, 0L), I(0x1BD800ACD53B7L, 0L), I(0x55660B44D1E5CL, 0L), I(0x2556CABD34594L, 0L)},
+-  {I(0x4800000000003L, 0L), I(0x78E00000063C6L, 0L), I(0x29C401033FD93L, 0L), I(0x001910E73AD8AL, 0L), I(0x3802301BCE85FL, 0L)},
+-  {I(0x6000000000004L, 0L), I(0x7680000008508L, 0L), I(0x37B00159AA76FL, 0L), I(0x2ACC1689A3CB8L, 0L), I(0x4AAD957A68B29L, 0L)},
+-  {I(0x7800000000005L, 0L), I(0x742000000A64AL, 0L), I(0x459C01B01514BL, 0L), I(0x557F1C2C0CBE6L, 0L), I(0x5D58FAD902DF3L, 0L)},
+-  {I(0x1000000000006L, 0L), I(0x71C000000C78DL, 0L), I(0x538802067FB27L, 0L), I(0x003221CE75B14L, 0L), I(0x700460379D0BEL, 0L)},
++// Multiples of the field modulus, lower half only
++FieldPair_t lMultiples[7] = {
++    {I(0x0000000000000L, 0L), I(0x0000000000000L, 0L), I(0x0000000000000L, 0L),
++     I(0x0000000000000L, 0L), I(0x0000000000000L, 0L)},
++    {I(0x1800000000001L, 0L), I(0x7DA0000002142L, 0L), I(0x0DEC00566A9DBL, 0L),
++     I(0x2AB305A268F2EL, 0L), I(0x12AB655E9A2CAL, 0L)},
++    {I(0x3000000000002L, 0L), I(0x7B40000004284L, 0L), I(0x1BD800ACD53B7L, 0L),
++     I(0x55660B44D1E5CL, 0L), I(0x2556CABD34594L, 0L)},
++    {I(0x4800000000003L, 0L), I(0x78E00000063C6L, 0L), I(0x29C401033FD93L, 0L),
++     I(0x001910E73AD8AL, 0L), I(0x3802301BCE85FL, 0L)},
++    {I(0x6000000000004L, 0L), I(0x7680000008508L, 0L), I(0x37B00159AA76FL, 0L),
++     I(0x2ACC1689A3CB8L, 0L), I(0x4AAD957A68B29L, 0L)},
++    {I(0x7800000000005L, 0L), I(0x742000000A64AL, 0L), I(0x459C01B01514BL, 0L),
++     I(0x557F1C2C0CBE6L, 0L), I(0x5D58FAD902DF3L, 0L)},
++    {I(0x1000000000006L, 0L), I(0x71C000000C78DL, 0L), I(0x538802067FB27L, 0L),
++     I(0x003221CE75B14L, 0L), I(0x700460379D0BEL, 0L)},
+ };
+ 
+-FieldPair_t hMultiples[7]={
+-  {I(0L, 0x0000000000000L), I(0L, 0x0000000000000L), I(0L, 0x0000000000000L), I(0L, 0x0000000000000L), I(0L, 0x0000000000000L)},
+-  {I(0L, 0x1800000000001L), I(0L, 0x7DA0000002142L), I(0L, 0x0DEC00566A9DBL), I(0L, 0x2AB305A268F2EL), I(0L, 0x12AB655E9A2CAL)},
+-  {I(0L, 0x3000000000002L), I(0L, 0x7B40000004284L), I(0L, 0x1BD800ACD53B7L), I(0L, 0x55660B44D1E5CL), I(0L, 0x2556CABD34594L)},
+-  {I(0L, 0x4800000000003L), I(0L, 0x78E00000063C6L), I(0L, 0x29C401033FD93L), I(0L, 0x001910E73AD8AL), I(0L, 0x3802301BCE85FL)},
+-  {I(0L, 0x6000000000004L), I(0L, 0x7680000008508L), I(0L, 0x37B00159AA76FL), I(0L, 0x2ACC1689A3CB8L), I(0L, 0x4AAD957A68B29L)},
+-  {I(0L, 0x7800000000005L), I(0L, 0x742000000A64AL), I(0L, 0x459C01B01514BL), I(0L, 0x557F1C2C0CBE6L), I(0L, 0x5D58FAD902DF3L)},
+-  {I(0L, 0x1000000000006L), I(0L, 0x71C000000C78DL), I(0L, 0x538802067FB27L), I(0L, 0x003221CE75B14L), I(0L, 0x700460379D0BEL)},
++// Multiples of the field modulus, higher half only
++FieldPair_t hMultiples[7] = {
++    {I(0L, 0x0000000000000L), I(0L, 0x0000000000000L), I(0L, 0x0000000000000L),
++     I(0L, 0x0000000000000L), I(0L, 0x0000000000000L)},
++    {I(0L, 0x1800000000001L), I(0L, 0x7DA0000002142L), I(0L, 0x0DEC00566A9DBL),
++     I(0L, 0x2AB305A268F2EL), I(0L, 0x12AB655E9A2CAL)},
++    {I(0L, 0x3000000000002L), I(0L, 0x7B40000004284L), I(0L, 0x1BD800ACD53B7L),
++     I(0L, 0x55660B44D1E5CL), I(0L, 0x2556CABD34594L)},
++    {I(0L, 0x4800000000003L), I(0L, 0x78E00000063C6L), I(0L, 0x29C401033FD93L),
++     I(0L, 0x001910E73AD8AL), I(0L, 0x3802301BCE85FL)},
++    {I(0L, 0x6000000000004L), I(0L, 0x7680000008508L), I(0L, 0x37B00159AA76FL),
++     I(0L, 0x2ACC1689A3CB8L), I(0L, 0x4AAD957A68B29L)},
++    {I(0L, 0x7800000000005L), I(0L, 0x742000000A64AL), I(0L, 0x459C01B01514BL),
++     I(0L, 0x557F1C2C0CBE6L), I(0L, 0x5D58FAD902DF3L)},
++    {I(0L, 0x1000000000006L), I(0L, 0x71C000000C78DL), I(0L, 0x538802067FB27L),
++     I(0L, 0x003221CE75B14L), I(0L, 0x700460379D0BEL)},
+ };
+ 
+-FieldPair_t multiples[7]={
+-  {I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L)},
+-  {I(0x1800000000001L, 0x1800000000001L), I(0x7DA0000002142L, 0x7DA0000002142L), I(0x0DEC00566A9DBL, 0x0DEC00566A9DBL), I(0x2AB305A268F2EL, 0x2AB305A268F2EL), I(0x12AB655E9A2CAL, 0x12AB655E9A2CAL)},
+-  {I(0x3000000000002L, 0x3000000000002L), I(0x7B40000004284L, 0x7B40000004284L), I(0x1BD800ACD53B7L, 0x1BD800ACD53B7L), I(0x55660B44D1E5CL, 0x55660B44D1E5CL), I(0x2556CABD34594L, 0x2556CABD34594L)},
+-  {I(0x4800000000003L, 0x4800000000003L), I(0x78E00000063C6L, 0x78E00000063C6L), I(0x29C401033FD93L, 0x29C401033FD93L), I(0x001910E73AD8AL, 0x001910E73AD8AL), I(0x3802301BCE85FL, 0x3802301BCE85FL)},
+-  {I(0x6000000000004L, 0x6000000000004L), I(0x7680000008508L, 0x7680000008508L), I(0x37B00159AA76FL, 0x37B00159AA76FL), I(0x2ACC1689A3CB8L, 0x2ACC1689A3CB8L), I(0x4AAD957A68B29L, 0x4AAD957A68B29L)},
+-  {I(0x7800000000005L, 0x7800000000005L), I(0x742000000A64AL, 0x742000000A64AL), I(0x459C01B01514BL, 0x459C01B01514BL), I(0x557F1C2C0CBE6L, 0x557F1C2C0CBE6L), I(0x5D58FAD902DF3L, 0x5D58FAD902DF3L)},
+-  {I(0x1000000000006L, 0x1000000000006L), I(0x71C000000C78DL, 0x71C000000C78DL), I(0x538802067FB27L, 0x538802067FB27L), I(0x003221CE75B14L, 0x003221CE75B14L), I(0x700460379D0BEL, 0x700460379D0BEL)},
++// Multiples of the field modulus, both halves
++FieldPair_t multiples[7] = {
++    {I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L),
++     I(0x0000000000000L, 0x0000000000000L), I(0x0000000000000L, 0x0000000000000L),
++     I(0x0000000000000L, 0x0000000000000L)},
++    {I(0x1800000000001L, 0x1800000000001L), I(0x7DA0000002142L, 0x7DA0000002142L),
++     I(0x0DEC00566A9DBL, 0x0DEC00566A9DBL), I(0x2AB305A268F2EL, 0x2AB305A268F2EL),
++     I(0x12AB655E9A2CAL, 0x12AB655E9A2CAL)},
++    {I(0x3000000000002L, 0x3000000000002L), I(0x7B40000004284L, 0x7B40000004284L),
++     I(0x1BD800ACD53B7L, 0x1BD800ACD53B7L), I(0x55660B44D1E5CL, 0x55660B44D1E5CL),
++     I(0x2556CABD34594L, 0x2556CABD34594L)},
++    {I(0x4800000000003L, 0x4800000000003L), I(0x78E00000063C6L, 0x78E00000063C6L),
++     I(0x29C401033FD93L, 0x29C401033FD93L), I(0x001910E73AD8AL, 0x001910E73AD8AL),
++     I(0x3802301BCE85FL, 0x3802301BCE85FL)},
++    {I(0x6000000000004L, 0x6000000000004L), I(0x7680000008508L, 0x7680000008508L),
++     I(0x37B00159AA76FL, 0x37B00159AA76FL), I(0x2ACC1689A3CB8L, 0x2ACC1689A3CB8L),
++     I(0x4AAD957A68B29L, 0x4AAD957A68B29L)},
++    {I(0x7800000000005L, 0x7800000000005L), I(0x742000000A64AL, 0x742000000A64AL),
++     I(0x459C01B01514BL, 0x459C01B01514BL), I(0x557F1C2C0CBE6L, 0x557F1C2C0CBE6L),
++     I(0x5D58FAD902DF3L, 0x5D58FAD902DF3L)},
++    {I(0x1000000000006L, 0x1000000000006L), I(0x71C000000C78DL, 0x71C000000C78DL),
++     I(0x538802067FB27L, 0x538802067FB27L), I(0x003221CE75B14L, 0x003221CE75B14L),
++     I(0x700460379D0BEL, 0x700460379D0BEL)},
+ };
+ 
+-void fieldPairLoad(FieldPair_t* fp, I128* f1, I128* f2) {
+-  I128 mask=i64x2_splat(0x7FFFFFFFFFFFFL);
+-
+-  fp->v[0]=i64x2_extract_ll(f1[0], f2[0]);
+-  fp->v[1]=i64x2_extract_hh(f1[0], f2[0]);
+-  fp->v[2]=i64x2_extract_ll(f1[1], f2[1]);
+-  fp->v[3]=i64x2_extract_hh(f1[1], f2[1]);
+-
+-  fp->v[4]=u64x2_shr(fp->v[3], 12);
+-  fp->v[3]=i64x2_or(u64x2_shr(fp->v[2], 25), i64x2_shl(fp->v[3], 39));
+-  fp->v[2]=i64x2_or(u64x2_shr(fp->v[1], 38), i64x2_shl(fp->v[2], 26));
+-  fp->v[1]=i64x2_or(u64x2_shr(fp->v[0], 51), i64x2_shl(fp->v[1], 13));
+-
+-  fp->v[3]=i64x2_and(fp->v[3], mask);
+-  fp->v[2]=i64x2_and(fp->v[2], mask);
+-  fp->v[1]=i64x2_and(fp->v[1], mask);
+-  fp->v[0]=i64x2_and(fp->v[0], mask);
++// Loads two big ints (represented in uint64_t limbs).
++// Convert them into floating-point limbs where only the lower 51 bits are used.
++void fieldPairLoad(FieldPair_t *fp, I128 *f1, I128 *f2) {
++    I128 mask = i64x2_splat(0x7FFFFFFFFFFFFL);
++
++    fp->v[0] = i64x2_extract_ll(f1[0], f2[0]);
++    fp->v[1] = i64x2_extract_hh(f1[0], f2[0]);
++    fp->v[2] = i64x2_extract_ll(f1[1], f2[1]);
++    fp->v[3] = i64x2_extract_hh(f1[1], f2[1]);
++
++    fp->v[4] = u64x2_shr(fp->v[3], 12);
++    fp->v[3] = i64x2_or(u64x2_shr(fp->v[2], 25), i64x2_shl(fp->v[3], 39));
++    fp->v[2] = i64x2_or(u64x2_shr(fp->v[1], 38), i64x2_shl(fp->v[2], 26));
++    fp->v[1] = i64x2_or(u64x2_shr(fp->v[0], 51), i64x2_shl(fp->v[1], 13));
++
++    fp->v[3] = i64x2_and(fp->v[3], mask);
++    fp->v[2] = i64x2_and(fp->v[2], mask);
++    fp->v[1] = i64x2_and(fp->v[1], mask);
++    fp->v[0] = i64x2_and(fp->v[0], mask);
+ }
+ 
+-void fieldPairExtractLL(FieldPair_t* r, FieldPair_t* fp1, FieldPair_t* fp2) {
+-  r->v[0]=i64x2_extract_ll(fp1->v[0], fp2->v[0]);
+-  r->v[1]=i64x2_extract_ll(fp1->v[1], fp2->v[1]);
+-  r->v[2]=i64x2_extract_ll(fp1->v[2], fp2->v[2]);
+-  r->v[3]=i64x2_extract_ll(fp1->v[3], fp2->v[3]);
+-  r->v[4]=i64x2_extract_ll(fp1->v[4], fp2->v[4]);
++void fieldPairExtractLL(FieldPair_t *r, FieldPair_t *fp1, FieldPair_t *fp2) {
++    r->v[0] = i64x2_extract_ll(fp1->v[0], fp2->v[0]);
++    r->v[1] = i64x2_extract_ll(fp1->v[1], fp2->v[1]);
++    r->v[2] = i64x2_extract_ll(fp1->v[2], fp2->v[2]);
++    r->v[3] = i64x2_extract_ll(fp1->v[3], fp2->v[3]);
++    r->v[4] = i64x2_extract_ll(fp1->v[4], fp2->v[4]);
+ }
+ 
+-void fieldPairExtractHH(FieldPair_t* r, FieldPair_t* fp1, FieldPair_t* fp2) {
+-  r->v[0]=i64x2_extract_hh(fp1->v[0], fp2->v[0]);
+-  r->v[1]=i64x2_extract_hh(fp1->v[1], fp2->v[1]);
+-  r->v[2]=i64x2_extract_hh(fp1->v[2], fp2->v[2]);
+-  r->v[3]=i64x2_extract_hh(fp1->v[3], fp2->v[3]);
+-  r->v[4]=i64x2_extract_hh(fp1->v[4], fp2->v[4]);
++void fieldPairExtractHH(FieldPair_t *r, FieldPair_t *fp1, FieldPair_t *fp2) {
++    r->v[0] = i64x2_extract_hh(fp1->v[0], fp2->v[0]);
++    r->v[1] = i64x2_extract_hh(fp1->v[1], fp2->v[1]);
++    r->v[2] = i64x2_extract_hh(fp1->v[2], fp2->v[2]);
++    r->v[3] = i64x2_extract_hh(fp1->v[3], fp2->v[3]);
++    r->v[4] = i64x2_extract_hh(fp1->v[4], fp2->v[4]);
+ }
+ 
+-void fieldPairStore(I128* l, I128* h, FieldPair_t* fp) {
+-  I128        v[4];
+-  FieldPair_t local;
++void fieldPairStore(I128 *l, I128 *h, FieldPair_t *fp) {
++    I128 v[4];
++    FieldPair_t local;
+ 
+-  fieldPairResolve(&local, fp);
+-  v[0]=i64x2_or(local.v[0], i64x2_shl(local.v[1], 51));
+-  v[1]=i64x2_or(u64x2_shr(local.v[1], 13), i64x2_shl(local.v[2], 38));
+-  v[2]=i64x2_or(u64x2_shr(local.v[2], 26), i64x2_shl(local.v[3], 25));
+-  v[3]=i64x2_or(u64x2_shr(local.v[3], 39), i64x2_shl(local.v[4], 12));
++    fieldPairResolve(&local, fp);
++    v[0] = i64x2_or(local.v[0], i64x2_shl(local.v[1], 51));
++    v[1] = i64x2_or(u64x2_shr(local.v[1], 13), i64x2_shl(local.v[2], 38));
++    v[2] = i64x2_or(u64x2_shr(local.v[2], 26), i64x2_shl(local.v[3], 25));
++    v[3] = i64x2_or(u64x2_shr(local.v[3], 39), i64x2_shl(local.v[4], 12));
+ 
+-  l[0]=i64x2_make(i64x2_extract_l(v[0]), i64x2_extract_l(v[1]));
+-  l[1]=i64x2_make(i64x2_extract_l(v[2]), i64x2_extract_l(v[3]));
+-  h[0]=i64x2_make(i64x2_extract_h(v[0]), i64x2_extract_h(v[1]));
+-  h[1]=i64x2_make(i64x2_extract_h(v[2]), i64x2_extract_h(v[3]));
++    l[0] = i64x2_make(i64x2_extract_l(v[0]), i64x2_extract_l(v[1]));
++    l[1] = i64x2_make(i64x2_extract_l(v[2]), i64x2_extract_l(v[3]));
++    h[0] = i64x2_make(i64x2_extract_h(v[0]), i64x2_extract_h(v[1]));
++    h[1] = i64x2_make(i64x2_extract_h(v[2]), i64x2_extract_h(v[3]));
+ }
+ 
+-void fieldPairConvert(FieldPair_t* r, FieldPair_t* fp) {
+-  I128 cvtI=i64x2_splat(0x4330000000000000L);     // 2^52 in FP64
+-  F128 cvtD=I2D(cvtI);
++void fieldPairConvert(FieldPair_t *r, FieldPair_t *fp) {
++    I128 cvtI = i64x2_splat(0x4330000000000000L); // 2^52 in FP64
++    F128 cvtD = I2D(cvtI);
+ 
+-  r->v[0]=D2I(f64x2_sub(I2D(i64x2_add(fp->v[0], cvtI)), cvtD));
+-  r->v[1]=D2I(f64x2_sub(I2D(i64x2_add(fp->v[1], cvtI)), cvtD));
+-  r->v[2]=D2I(f64x2_sub(I2D(i64x2_add(fp->v[2], cvtI)), cvtD));
+-  r->v[3]=D2I(f64x2_sub(I2D(i64x2_add(fp->v[3], cvtI)), cvtD));
+-  r->v[4]=D2I(f64x2_sub(I2D(i64x2_add(fp->v[4], cvtI)), cvtD));
++    r->v[0] = D2I(f64x2_sub(I2D(i64x2_add(fp->v[0], cvtI)), cvtD));
++    r->v[1] = D2I(f64x2_sub(I2D(i64x2_add(fp->v[1], cvtI)), cvtD));
++    r->v[2] = D2I(f64x2_sub(I2D(i64x2_add(fp->v[2], cvtI)), cvtD));
++    r->v[3] = D2I(f64x2_sub(I2D(i64x2_add(fp->v[3], cvtI)), cvtD));
++    r->v[4] = D2I(f64x2_sub(I2D(i64x2_add(fp->v[4], cvtI)), cvtD));
+ }
+ 
+-void fieldPairResolve(FieldPair_t* r, FieldPair_t* fp) {
+-  I128      mask=i64x2_splat(0x7FFFFFFFFFFFFL),  local[3];
++// Propagate carry / borrow through the limbs
++void fieldPairResolve(FieldPair_t *r, FieldPair_t *fp) {
++    I128 mask = i64x2_splat(0x7FFFFFFFFFFFFL), local[3];
+ 
+-  local[0]=i64x2_add(fp->v[1], i64x2_shr(fp->v[0], 51));
+-  local[1]=i64x2_add(fp->v[2], i64x2_shr(local[0], 51));
+-  local[2]=i64x2_add(fp->v[3], i64x2_shr(local[1], 51));
+-  r->v[4]=i64x2_add(fp->v[4], i64x2_shr(local[2], 51));
++    local[0] = i64x2_add(fp->v[1], i64x2_shr(fp->v[0], 51));
++    local[1] = i64x2_add(fp->v[2], i64x2_shr(local[0], 51));
++    local[2] = i64x2_add(fp->v[3], i64x2_shr(local[1], 51));
++    r->v[4] = i64x2_add(fp->v[4], i64x2_shr(local[2], 51));
+ 
+-  r->v[0]=i64x2_and(fp->v[0], mask);
+-  r->v[1]=i64x2_and(local[0], mask);
+-  r->v[2]=i64x2_and(local[1], mask);
+-  r->v[3]=i64x2_and(local[2], mask);
++    r->v[0] = i64x2_and(fp->v[0], mask);
++    r->v[1] = i64x2_and(local[0], mask);
++    r->v[2] = i64x2_and(local[1], mask);
++    r->v[3] = i64x2_and(local[2], mask);
+ }
+ 
+-void fieldPairResolveConvert(FieldPair_t* r, FieldPair_t* fp) {
+-  fieldPairResolve(r, fp);
+-  fieldPairConvert(r, r);
++void fieldPairResolveConvert(FieldPair_t *r, FieldPair_t *fp) {
++    fieldPairResolve(r, fp);
++    fieldPairConvert(r, r);
+ }
+ 
+-void fieldPairReduce(FieldPair_t* r, FieldPair_t* fp) {
+-  uint32_t l, h;
++// Performs fast modulo operation to ensure stored field elements falls in the field.
++void fieldPairReduce(FieldPair_t *r, FieldPair_t *fp) {
++    uint32_t l, h;
+ 
+-  l=(uint32_t)(i64x2_extract_l(fp->v[4])*0x1B6CL>>61);
+-  h=(uint32_t)(i64x2_extract_h(fp->v[4])*0x1B6CL>>61);
++    l = (uint32_t)(i64x2_extract_l(fp->v[4]) * 0x1B6CL >> 61);
++    h = (uint32_t)(i64x2_extract_h(fp->v[4]) * 0x1B6CL >> 61);
+ 
+-  if((l | h)==0) {
+-    *r=*fp;
+-    return;
+-  }
++    if ((l | h) == 0) {
++        *r = *fp;
++        return;
++    }
+ 
+-  fieldPairSub(r, fp, &lMultiples[l]);
+-  fieldPairSub(r, r, &hMultiples[h]);
++    fieldPairSub(r, fp, &lMultiples[l]);
++    fieldPairSub(r, r, &hMultiples[h]);
+ }
+ 
+-void fieldPairReduceResolve(FieldPair_t* r, FieldPair_t* fp) {
+-  fieldPairReduce(r, fp);
+-  fieldPairResolve(r, r);
++void fieldPairReduceResolve(FieldPair_t *r, FieldPair_t *fp) {
++    fieldPairReduce(r, fp);
++    fieldPairResolve(r, r);
+ }
+ 
+-void fieldPairFullReduceResolve(FieldPair_t* r, FieldPair_t* fp) {
+-  I128        high=i64x2_splat(0x12AB655E9A2C9L), check;
+-  FieldPair_t sub;
+-  uint64_t    l, h;
+-
+-  fieldPairReduce(r, fp);
+-  fieldPairResolve(r, r);
+-
+-  check=i64x2_sub(high, r->v[4]);
+-  if((i64x2_extract_l(check) | i64x2_extract_h(check))<=0x7FFFFFFFFFFFFL)
+-    return;
+-
+-  // fairly rare, something like 1 in 100
+-  fieldPairSub(&sub, r, &multiples[1]);
+-  fieldPairResolve(&sub, &sub);
+-  l=i64x2_extract_l(sub.v[4]);
+-  h=i64x2_extract_h(sub.v[4]);
+-  if(l<0x8000000000000000L) {
+-    r->v[0]=i64x2_make(i64x2_extract_l(sub.v[0]), i64x2_extract_h(r->v[0]));
+-    r->v[1]=i64x2_make(i64x2_extract_l(sub.v[1]), i64x2_extract_h(r->v[1]));
+-    r->v[2]=i64x2_make(i64x2_extract_l(sub.v[2]), i64x2_extract_h(r->v[2]));
+-    r->v[3]=i64x2_make(i64x2_extract_l(sub.v[3]), i64x2_extract_h(r->v[3]));
+-    r->v[4]=i64x2_make(i64x2_extract_l(sub.v[4]), i64x2_extract_h(r->v[4]));
+-  }
+-  if(h<0x800000000000000L) {
+-    r->v[0]=i64x2_make(i64x2_extract_l(r->v[0]), i64x2_extract_h(sub.v[0]));
+-    r->v[1]=i64x2_make(i64x2_extract_l(r->v[1]), i64x2_extract_h(sub.v[1]));
+-    r->v[2]=i64x2_make(i64x2_extract_l(r->v[2]), i64x2_extract_h(sub.v[2]));
+-    r->v[3]=i64x2_make(i64x2_extract_l(r->v[3]), i64x2_extract_h(sub.v[3]));
+-    r->v[4]=i64x2_make(i64x2_extract_l(r->v[4]), i64x2_extract_h(sub.v[4]));
+-  }
++void fieldPairFullReduceResolve(FieldPair_t *r, FieldPair_t *fp) {
++    I128 high = i64x2_splat(0x12AB655E9A2C9L), check;
++    FieldPair_t sub;
++    uint64_t l, h;
++
++    fieldPairReduce(r, fp);
++    fieldPairResolve(r, r);
++
++    check = i64x2_sub(high, r->v[4]);
++    if ((i64x2_extract_l(check) | i64x2_extract_h(check)) <= 0x7FFFFFFFFFFFFL)
++        return;
++
++    // fairly rare, something like 1 in 100
++    fieldPairSub(&sub, r, &multiples[1]);
++    fieldPairResolve(&sub, &sub);
++    l = i64x2_extract_l(sub.v[4]);
++    h = i64x2_extract_h(sub.v[4]);
++    if (l < 0x8000000000000000L) {
++        r->v[0] = i64x2_make(i64x2_extract_l(sub.v[0]), i64x2_extract_h(r->v[0]));
++        r->v[1] = i64x2_make(i64x2_extract_l(sub.v[1]), i64x2_extract_h(r->v[1]));
++        r->v[2] = i64x2_make(i64x2_extract_l(sub.v[2]), i64x2_extract_h(r->v[2]));
++        r->v[3] = i64x2_make(i64x2_extract_l(sub.v[3]), i64x2_extract_h(r->v[3]));
++        r->v[4] = i64x2_make(i64x2_extract_l(sub.v[4]), i64x2_extract_h(r->v[4]));
++    }
++    if (h < 0x800000000000000L) {
++        r->v[0] = i64x2_make(i64x2_extract_l(r->v[0]), i64x2_extract_h(sub.v[0]));
++        r->v[1] = i64x2_make(i64x2_extract_l(r->v[1]), i64x2_extract_h(sub.v[1]));
++        r->v[2] = i64x2_make(i64x2_extract_l(r->v[2]), i64x2_extract_h(sub.v[2]));
++        r->v[3] = i64x2_make(i64x2_extract_l(r->v[3]), i64x2_extract_h(sub.v[3]));
++        r->v[4] = i64x2_make(i64x2_extract_l(r->v[4]), i64x2_extract_h(sub.v[4]));
++    }
+ }
+ 
+-void fieldPairAdd(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b) {
+-  r->v[0]=i64x2_add(a->v[0], b->v[0]);
+-  r->v[1]=i64x2_add(a->v[1], b->v[1]);
+-  r->v[2]=i64x2_add(a->v[2], b->v[2]);
+-  r->v[3]=i64x2_add(a->v[3], b->v[3]);
+-  r->v[4]=i64x2_add(a->v[4], b->v[4]);
++void fieldPairAdd(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b) {
++    r->v[0] = i64x2_add(a->v[0], b->v[0]);
++    r->v[1] = i64x2_add(a->v[1], b->v[1]);
++    r->v[2] = i64x2_add(a->v[2], b->v[2]);
++    r->v[3] = i64x2_add(a->v[3], b->v[3]);
++    r->v[4] = i64x2_add(a->v[4], b->v[4]);
+ }
+ 
+-void fieldPairSub(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b) {
+-  r->v[0]=i64x2_sub(a->v[0], b->v[0]);
+-  r->v[1]=i64x2_sub(a->v[1], b->v[1]);
+-  r->v[2]=i64x2_sub(a->v[2], b->v[2]);
+-  r->v[3]=i64x2_sub(a->v[3], b->v[3]);
+-  r->v[4]=i64x2_sub(a->v[4], b->v[4]);
++void fieldPairSub(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b) {
++    r->v[0] = i64x2_sub(a->v[0], b->v[0]);
++    r->v[1] = i64x2_sub(a->v[1], b->v[1]);
++    r->v[2] = i64x2_sub(a->v[2], b->v[2]);
++    r->v[3] = i64x2_sub(a->v[3], b->v[3]);
++    r->v[4] = i64x2_sub(a->v[4], b->v[4]);
+ }
+ 
+-void fieldPairMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b) {
+-  F128     term, c2, c3, c4, bd[5], p[5], lh[5];
+-  I128     sum[11], c0, c1;
+-  uint64_t q0, q1;
+-
+-  // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
+-  // and builds a modmul algorithm.
+-  //
+-  // For more details about how it works, see SupportingFiles/FP_FMA.java
+-
+-  for(int i=0;i<5;i++)
+-    bd[i]=I2D(b->v[i]);
+-
+-  sum[0]=i64x2_splat(0x7990000000000000L);   // have some magic numbers!  ha!
+-  sum[1]=i64x2_splat(0x6660000000000000L);
+-  sum[2]=i64x2_splat(0x5330000000000000L);
+-  sum[3]=i64x2_splat(0x4000000000000000L);
+-  sum[4]=i64x2_splat(0x2CD0000000000000L);
+-  sum[5]=i64x2_splat(0x2680000000000000L);
+-  sum[6]=i64x2_splat(0x39B0000000000000L);
+-  sum[7]=i64x2_splat(0x4CE0000000000000L);
+-  sum[8]=i64x2_splat(0x6010000000000000L);
+-  sum[9]=i64x2_splat(0x7340000000000000L);
+-  sum[10]=i64x2_splat(0L);
+-
+-  c0=i64x2_splat(0x7FFFFFFFFFFFFL);
+-  c1=i64x2_splat(0x4330000000000000L);
+-  c2=I2D(c1);
+-  c3=I2D(i64x2_splat(0x4660000000000000L));
+-  c4=I2D(i64x2_splat(0x4660000000000003L));
+-
+-  p[0]=f64x2_splat(422212465065985.0);
+-  p[1]=f64x2_splat(2210018371838274.0);
+-  p[2]=f64x2_splat(244916305701339.0);
+-  p[3]=f64x2_splat(751174112677678.0);
+-  p[4]=f64x2_splat(328437590500042.0);
+-
+-  for(int i=0;i<5;i++) {
+-    term=I2D(a->v[i]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, bd[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, bd[j], lh[j]);
+-    for(int j=0;j<5;j++)
+-      sum[j]=i64x2_add(sum[j], D2I(lh[j]));
+-
+-    q0=i64x2_extract_l(sum[0])*0x17FFFFFFFFFFFL;
+-    q1=i64x2_extract_h(sum[0])*0x17FFFFFFFFFFFL;
+-    term=f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
+-
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], lh[j]);
+-
+-    sum[0]=i64x2_add(sum[0], D2I(lh[0]));
+-    sum[1]=i64x2_add(sum[1], D2I(lh[1]));
+-    sum[0]=i64x2_add(sum[1], i64x2_shr(sum[0], 51));
+-    for(int j=1;j<4;j++)
+-      sum[j]=i64x2_add(sum[j+1], D2I(lh[j+1]));
+-    sum[4]=sum[5];
+-    sum[5]=sum[i+6];
+-  }
+-
+-  for(int i=0;i<5;i++)
+-    r->v[i]=sum[i];
++void fieldPairMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b) {
++    F128 term, c2, c3, c4, bd[5], p[5], lh[5];
++    I128 sum[11], c0, c1;
++    uint64_t q0, q1;
++
++    // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
++    // and builds a modmul algorithm.
++    //
++    // For more details about how it works, see SupportingFiles/FP_FMA.java
++
++    for (int i = 0; i < 5; i++)
++        bd[i] = I2D(b->v[i]);
++
++    sum[0] = i64x2_splat(0x7990000000000000L); // have some magic numbers!  ha!
++    sum[1] = i64x2_splat(0x6660000000000000L);
++    sum[2] = i64x2_splat(0x5330000000000000L);
++    sum[3] = i64x2_splat(0x4000000000000000L);
++    sum[4] = i64x2_splat(0x2CD0000000000000L);
++    sum[5] = i64x2_splat(0x2680000000000000L);
++    sum[6] = i64x2_splat(0x39B0000000000000L);
++    sum[7] = i64x2_splat(0x4CE0000000000000L);
++    sum[8] = i64x2_splat(0x6010000000000000L);
++    sum[9] = i64x2_splat(0x7340000000000000L);
++    sum[10] = i64x2_splat(0L);
++
++    c0 = i64x2_splat(0x7FFFFFFFFFFFFL);
++    c1 = i64x2_splat(0x4330000000000000L);
++    c2 = I2D(c1);
++    c3 = I2D(i64x2_splat(0x4660000000000000L));
++    c4 = I2D(i64x2_splat(0x4660000000000003L));
++
++    p[0] = f64x2_splat(422212465065985.0);
++    p[1] = f64x2_splat(2210018371838274.0);
++    p[2] = f64x2_splat(244916305701339.0);
++    p[3] = f64x2_splat(751174112677678.0);
++    p[4] = f64x2_splat(328437590500042.0);
++
++    for (int i = 0; i < 5; i++) {
++        term = I2D(a->v[i]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, bd[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, bd[j], lh[j]);
++        for (int j = 0; j < 5; j++)
++            sum[j] = i64x2_add(sum[j], D2I(lh[j]));
++
++        q0 = i64x2_extract_l(sum[0]) * 0x17FFFFFFFFFFFL;
++        q1 = i64x2_extract_h(sum[0]) * 0x17FFFFFFFFFFFL;
++        term = f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
++
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], lh[j]);
++
++        sum[0] = i64x2_add(sum[0], D2I(lh[0]));
++        sum[1] = i64x2_add(sum[1], D2I(lh[1]));
++        sum[0] = i64x2_add(sum[1], i64x2_shr(sum[0], 51));
++        for (int j = 1; j < 4; j++)
++            sum[j] = i64x2_add(sum[j + 1], D2I(lh[j + 1]));
++        sum[4] = sum[5];
++        sum[5] = sum[i + 6];
++    }
++
++    for (int i = 0; i < 5; i++)
++        r->v[i] = sum[i];
+ }
+ 
+-void fieldPairConvertMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b) {
+-  F128     term, c2, c3, c4, ad[5], bd[5], p[5], lh[5];
+-  I128     sum[11], t[5], c0, c1;
+-  uint64_t q0, q1;
+-
+-  // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
+-  // and builds a modmul algorithm.
+-  //
+-  // For more details about how it works, see SupportingFiles/FP_FMA.java
+-
+-  c0=i64x2_splat(0x7FFFFFFFFFFFFL);
+-  c1=i64x2_splat(0x4330000000000000L);
+-  c2=I2D(c1);
+-  c3=I2D(i64x2_splat(0x4660000000000000L));
+-  c4=I2D(i64x2_splat(0x4660000000000003L));
+-
+-  ad[0]=f64x2_sub(I2D(i64x2_add(a->v[0], c1)), c2);
+-  ad[1]=f64x2_sub(I2D(i64x2_add(a->v[1], c1)), c2);
+-  ad[2]=f64x2_sub(I2D(i64x2_add(a->v[2], c1)), c2);
+-  ad[3]=f64x2_sub(I2D(i64x2_add(a->v[3], c1)), c2);
+-  ad[4]=f64x2_sub(I2D(i64x2_add(a->v[4], c1)), c2);
+-
+-  bd[0]=f64x2_sub(I2D(i64x2_add(b->v[0], c1)), c2);
+-  bd[1]=f64x2_sub(I2D(i64x2_add(b->v[1], c1)), c2);
+-  bd[2]=f64x2_sub(I2D(i64x2_add(b->v[2], c1)), c2);
+-  bd[3]=f64x2_sub(I2D(i64x2_add(b->v[3], c1)), c2);
+-  bd[4]=f64x2_sub(I2D(i64x2_add(b->v[4], c1)), c2);
+-
+-  sum[0]=i64x2_splat(0x7990000000000000L);   // have some magic numbers!  ha!
+-  sum[1]=i64x2_splat(0x6660000000000000L);
+-  sum[2]=i64x2_splat(0x5330000000000000L);
+-  sum[3]=i64x2_splat(0x4000000000000000L);
+-  sum[4]=i64x2_splat(0x2CD0000000000000L);
+-  sum[5]=i64x2_splat(0x2680000000000000L);
+-  sum[6]=i64x2_splat(0x39B0000000000000L);
+-  sum[7]=i64x2_splat(0x4CE0000000000000L);
+-  sum[8]=i64x2_splat(0x6010000000000000L);
+-  sum[9]=i64x2_splat(0x7340000000000000L);
+-  sum[10]=i64x2_splat(0L);
+-
+-  p[0]=f64x2_splat(422212465065985.0);       // prime as 51 bit doubles
+-  p[1]=f64x2_splat(2210018371838274.0);
+-  p[2]=f64x2_splat(244916305701339.0);
+-  p[3]=f64x2_splat(751174112677678.0);
+-  p[4]=f64x2_splat(328437590500042.0);
+-
+-  for(int i=0;i<5;i++) {
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(ad[i], bd[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(ad[i], bd[j], lh[j]);
+-    for(int j=0;j<5;j++)
+-      sum[j]=i64x2_add(sum[j], D2I(lh[j]));
+-
+-    q0=i64x2_extract_l(sum[0])*0x17FFFFFFFFFFFL;
+-    q1=i64x2_extract_h(sum[0])*0x17FFFFFFFFFFFL;
+-    term=f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
+-
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], lh[j]);
+-
+-    sum[0]=i64x2_add(sum[0], D2I(lh[0]));
+-    sum[1]=i64x2_add(sum[1], D2I(lh[1]));
+-    sum[0]=i64x2_add(sum[1], i64x2_shr(sum[0], 51));
+-    for(int j=1;j<4;j++)
+-      sum[j]=i64x2_add(sum[j+1], D2I(lh[j+1]));
+-    sum[4]=sum[5];
+-    sum[5]=sum[i+6];
+-  }
+-
+-  for(int i=0;i<5;i++)
+-    r->v[i]=sum[i];
++void fieldPairConvertMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b) {
++    F128 term, c2, c3, c4, ad[5], bd[5], p[5], lh[5];
++    I128 sum[11], t[5], c0, c1;
++    uint64_t q0, q1;
++
++    // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
++    // and builds a modmul algorithm.
++    //
++    // For more details about how it works, see SupportingFiles/FP_FMA.java
++
++    c0 = i64x2_splat(0x7FFFFFFFFFFFFL);
++    c1 = i64x2_splat(0x4330000000000000L);
++    c2 = I2D(c1);
++    c3 = I2D(i64x2_splat(0x4660000000000000L));
++    c4 = I2D(i64x2_splat(0x4660000000000003L));
++
++    ad[0] = f64x2_sub(I2D(i64x2_add(a->v[0], c1)), c2);
++    ad[1] = f64x2_sub(I2D(i64x2_add(a->v[1], c1)), c2);
++    ad[2] = f64x2_sub(I2D(i64x2_add(a->v[2], c1)), c2);
++    ad[3] = f64x2_sub(I2D(i64x2_add(a->v[3], c1)), c2);
++    ad[4] = f64x2_sub(I2D(i64x2_add(a->v[4], c1)), c2);
++
++    bd[0] = f64x2_sub(I2D(i64x2_add(b->v[0], c1)), c2);
++    bd[1] = f64x2_sub(I2D(i64x2_add(b->v[1], c1)), c2);
++    bd[2] = f64x2_sub(I2D(i64x2_add(b->v[2], c1)), c2);
++    bd[3] = f64x2_sub(I2D(i64x2_add(b->v[3], c1)), c2);
++    bd[4] = f64x2_sub(I2D(i64x2_add(b->v[4], c1)), c2);
++
++    sum[0] = i64x2_splat(0x7990000000000000L); // have some magic numbers!  ha!
++    sum[1] = i64x2_splat(0x6660000000000000L);
++    sum[2] = i64x2_splat(0x5330000000000000L);
++    sum[3] = i64x2_splat(0x4000000000000000L);
++    sum[4] = i64x2_splat(0x2CD0000000000000L);
++    sum[5] = i64x2_splat(0x2680000000000000L);
++    sum[6] = i64x2_splat(0x39B0000000000000L);
++    sum[7] = i64x2_splat(0x4CE0000000000000L);
++    sum[8] = i64x2_splat(0x6010000000000000L);
++    sum[9] = i64x2_splat(0x7340000000000000L);
++    sum[10] = i64x2_splat(0L);
++
++    p[0] = f64x2_splat(422212465065985.0); // prime as 51 bit doubles
++    p[1] = f64x2_splat(2210018371838274.0);
++    p[2] = f64x2_splat(244916305701339.0);
++    p[3] = f64x2_splat(751174112677678.0);
++    p[4] = f64x2_splat(328437590500042.0);
++
++    for (int i = 0; i < 5; i++) {
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(ad[i], bd[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(ad[i], bd[j], lh[j]);
++        for (int j = 0; j < 5; j++)
++            sum[j] = i64x2_add(sum[j], D2I(lh[j]));
++
++        q0 = i64x2_extract_l(sum[0]) * 0x17FFFFFFFFFFFL;
++        q1 = i64x2_extract_h(sum[0]) * 0x17FFFFFFFFFFFL;
++        term = f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
++
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], lh[j]);
++
++        sum[0] = i64x2_add(sum[0], D2I(lh[0]));
++        sum[1] = i64x2_add(sum[1], D2I(lh[1]));
++        sum[0] = i64x2_add(sum[1], i64x2_shr(sum[0], 51));
++        for (int j = 1; j < 4; j++)
++            sum[j] = i64x2_add(sum[j + 1], D2I(lh[j + 1]));
++        sum[4] = sum[5];
++        sum[5] = sum[i + 6];
++    }
++
++    for (int i = 0; i < 5; i++)
++        r->v[i] = sum[i];
+ }
+ 
+-void fieldPairResolveConvertMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b) {
+-  F128     term, c2, c3, c4, ad[5], bd[5], p[5], lh[5];
+-  I128     sum[11], t[5], c0, c1;
+-  uint64_t q0, q1;
+-
+-  // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
+-  // and builds a modmul algorithm.
+-  //
+-  // For more details about how it works, see SupportingFiles/FP_FMA.java
+-
+-  c0=i64x2_splat(0x7FFFFFFFFFFFFL);
+-  c1=i64x2_splat(0x4330000000000000L);
+-  c2=I2D(c1);
+-  c3=I2D(i64x2_splat(0x4660000000000000L));
+-  c4=I2D(i64x2_splat(0x4660000000000003L));
+-
+-  t[1]=i64x2_add(a->v[1], i64x2_shr(a->v[0], 51));
+-  t[2]=i64x2_add(a->v[2], i64x2_shr(t[1], 51));
+-  t[3]=i64x2_add(a->v[3], i64x2_shr(t[2], 51));
+-  t[4]=i64x2_add(a->v[4], i64x2_shr(t[3], 51));
+-
+-  t[0]=i64x2_and(a->v[0], c0);
+-  t[1]=i64x2_and(t[1], c0);
+-  t[2]=i64x2_and(t[2], c0);
+-  t[3]=i64x2_and(t[3], c0);
+-
+-  ad[0]=f64x2_sub(I2D(i64x2_add(t[0], c1)), c2);
+-  ad[1]=f64x2_sub(I2D(i64x2_add(t[1], c1)), c2);
+-  ad[2]=f64x2_sub(I2D(i64x2_add(t[2], c1)), c2);
+-  ad[3]=f64x2_sub(I2D(i64x2_add(t[3], c1)), c2);
+-  ad[4]=f64x2_sub(I2D(i64x2_add(t[4], c1)), c2);
+-
+-  t[1]=i64x2_add(b->v[1], i64x2_shr(b->v[0], 51));
+-  t[2]=i64x2_add(b->v[2], i64x2_shr(t[1], 51));
+-  t[3]=i64x2_add(b->v[3], i64x2_shr(t[2], 51));
+-  t[4]=i64x2_add(b->v[4], i64x2_shr(t[3], 51));
+-
+-  t[0]=i64x2_and(b->v[0], c0);
+-  t[1]=i64x2_and(t[1], c0);
+-  t[2]=i64x2_and(t[2], c0);
+-  t[3]=i64x2_and(t[3], c0);
+-
+-  bd[0]=f64x2_sub(I2D(i64x2_add(t[0], c1)), c2);
+-  bd[1]=f64x2_sub(I2D(i64x2_add(t[1], c1)), c2);
+-  bd[2]=f64x2_sub(I2D(i64x2_add(t[2], c1)), c2);
+-  bd[3]=f64x2_sub(I2D(i64x2_add(t[3], c1)), c2);
+-  bd[4]=f64x2_sub(I2D(i64x2_add(t[4], c1)), c2);
+-
+-  sum[0]=i64x2_splat(0x7990000000000000L);   // have some magic numbers!  ha!
+-  sum[1]=i64x2_splat(0x6660000000000000L);
+-  sum[2]=i64x2_splat(0x5330000000000000L);
+-  sum[3]=i64x2_splat(0x4000000000000000L);
+-  sum[4]=i64x2_splat(0x2CD0000000000000L);
+-  sum[5]=i64x2_splat(0x2680000000000000L);
+-  sum[6]=i64x2_splat(0x39B0000000000000L);
+-  sum[7]=i64x2_splat(0x4CE0000000000000L);
+-  sum[8]=i64x2_splat(0x6010000000000000L);
+-  sum[9]=i64x2_splat(0x7340000000000000L);
+-  sum[10]=i64x2_splat(0L);
+-
+-  p[0]=f64x2_splat(422212465065985.0);       // prime as 51 bit doubles
+-  p[1]=f64x2_splat(2210018371838274.0);
+-  p[2]=f64x2_splat(244916305701339.0);
+-  p[3]=f64x2_splat(751174112677678.0);
+-  p[4]=f64x2_splat(328437590500042.0);
+-
+-  for(int i=0;i<5;i++) {
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(ad[i], bd[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(ad[i], bd[j], lh[j]);
+-    for(int j=0;j<5;j++)
+-      sum[j]=i64x2_add(sum[j], D2I(lh[j]));
+-
+-    q0=i64x2_extract_l(sum[0])*0x17FFFFFFFFFFFL;
+-    q1=i64x2_extract_h(sum[0])*0x17FFFFFFFFFFFL;
+-    term=f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
+-
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], c3);
+-    for(int j=0;j<5;j++)
+-      sum[j+1]=i64x2_add(sum[j+1], D2I(lh[j]));
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_sub(c4, lh[j]);
+-    for(int j=0;j<5;j++)
+-      lh[j]=f64x2_fma(term, p[j], lh[j]);
+-
+-    sum[0]=i64x2_add(sum[0], D2I(lh[0]));
+-    sum[1]=i64x2_add(sum[1], D2I(lh[1]));
+-    sum[0]=i64x2_add(sum[1], i64x2_shr(sum[0], 51));
+-    for(int j=1;j<4;j++)
+-      sum[j]=i64x2_add(sum[j+1], D2I(lh[j+1]));
+-    sum[4]=sum[5];
+-    sum[5]=sum[i+6];
+-  }
+-
+-  for(int i=0;i<5;i++)
+-    r->v[i]=sum[i];
++void fieldPairResolveConvertMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b) {
++    F128 term, c2, c3, c4, ad[5], bd[5], p[5], lh[5];
++    I128 sum[11], t[5], c0, c1;
++    uint64_t q0, q1;
++
++    // This algorithm uses SIMD FMA to multiply 51 bits * 51 bits -> 102 bits,
++    // and builds a modmul algorithm.
++    //
++    // For more details about how it works, see SupportingFiles/FP_FMA.java
++
++    c0 = i64x2_splat(0x7FFFFFFFFFFFFL);
++    c1 = i64x2_splat(0x4330000000000000L);
++    c2 = I2D(c1);
++    c3 = I2D(i64x2_splat(0x4660000000000000L));
++    c4 = I2D(i64x2_splat(0x4660000000000003L));
++
++    t[1] = i64x2_add(a->v[1], i64x2_shr(a->v[0], 51));
++    t[2] = i64x2_add(a->v[2], i64x2_shr(t[1], 51));
++    t[3] = i64x2_add(a->v[3], i64x2_shr(t[2], 51));
++    t[4] = i64x2_add(a->v[4], i64x2_shr(t[3], 51));
++
++    t[0] = i64x2_and(a->v[0], c0);
++    t[1] = i64x2_and(t[1], c0);
++    t[2] = i64x2_and(t[2], c0);
++    t[3] = i64x2_and(t[3], c0);
++
++    ad[0] = f64x2_sub(I2D(i64x2_add(t[0], c1)), c2);
++    ad[1] = f64x2_sub(I2D(i64x2_add(t[1], c1)), c2);
++    ad[2] = f64x2_sub(I2D(i64x2_add(t[2], c1)), c2);
++    ad[3] = f64x2_sub(I2D(i64x2_add(t[3], c1)), c2);
++    ad[4] = f64x2_sub(I2D(i64x2_add(t[4], c1)), c2);
++
++    t[1] = i64x2_add(b->v[1], i64x2_shr(b->v[0], 51));
++    t[2] = i64x2_add(b->v[2], i64x2_shr(t[1], 51));
++    t[3] = i64x2_add(b->v[3], i64x2_shr(t[2], 51));
++    t[4] = i64x2_add(b->v[4], i64x2_shr(t[3], 51));
++
++    t[0] = i64x2_and(b->v[0], c0);
++    t[1] = i64x2_and(t[1], c0);
++    t[2] = i64x2_and(t[2], c0);
++    t[3] = i64x2_and(t[3], c0);
++
++    bd[0] = f64x2_sub(I2D(i64x2_add(t[0], c1)), c2);
++    bd[1] = f64x2_sub(I2D(i64x2_add(t[1], c1)), c2);
++    bd[2] = f64x2_sub(I2D(i64x2_add(t[2], c1)), c2);
++    bd[3] = f64x2_sub(I2D(i64x2_add(t[3], c1)), c2);
++    bd[4] = f64x2_sub(I2D(i64x2_add(t[4], c1)), c2);
++
++    sum[0] = i64x2_splat(0x7990000000000000L); // have some magic numbers!  ha!
++    sum[1] = i64x2_splat(0x6660000000000000L);
++    sum[2] = i64x2_splat(0x5330000000000000L);
++    sum[3] = i64x2_splat(0x4000000000000000L);
++    sum[4] = i64x2_splat(0x2CD0000000000000L);
++    sum[5] = i64x2_splat(0x2680000000000000L);
++    sum[6] = i64x2_splat(0x39B0000000000000L);
++    sum[7] = i64x2_splat(0x4CE0000000000000L);
++    sum[8] = i64x2_splat(0x6010000000000000L);
++    sum[9] = i64x2_splat(0x7340000000000000L);
++    sum[10] = i64x2_splat(0L);
++
++    p[0] = f64x2_splat(422212465065985.0); // prime as 51 bit doubles
++    p[1] = f64x2_splat(2210018371838274.0);
++    p[2] = f64x2_splat(244916305701339.0);
++    p[3] = f64x2_splat(751174112677678.0);
++    p[4] = f64x2_splat(328437590500042.0);
++
++    for (int i = 0; i < 5; i++) {
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(ad[i], bd[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(ad[i], bd[j], lh[j]);
++        for (int j = 0; j < 5; j++)
++            sum[j] = i64x2_add(sum[j], D2I(lh[j]));
++
++        q0 = i64x2_extract_l(sum[0]) * 0x17FFFFFFFFFFFL;
++        q1 = i64x2_extract_h(sum[0]) * 0x17FFFFFFFFFFFL;
++        term = f64x2_sub(I2D(i64x2_add(i64x2_and(i64x2_make(q0, q1), c0), c1)), c2);
++
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], c3);
++        for (int j = 0; j < 5; j++)
++            sum[j + 1] = i64x2_add(sum[j + 1], D2I(lh[j]));
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_sub(c4, lh[j]);
++        for (int j = 0; j < 5; j++)
++            lh[j] = f64x2_fma(term, p[j], lh[j]);
++
++        sum[0] = i64x2_add(sum[0], D2I(lh[0]));
++        sum[1] = i64x2_add(sum[1], D2I(lh[1]));
++        sum[0] = i64x2_add(sum[1], i64x2_shr(sum[0], 51));
++        for (int j = 1; j < 4; j++)
++            sum[j] = i64x2_add(sum[j + 1], D2I(lh[j + 1]));
++        sum[4] = sum[5];
++        sum[5] = sum[i + 6];
++    }
++
++    for (int i = 0; i < 5; i++)
++        r->v[i] = sum[i];
+ }
+ 
+ #if defined(X86)
+ 
++#include <inttypes.h>
+ #include <stdio.h>
+ 
+-void fieldPairDumpRawL(FieldPair_t* fp) {
+-  for(int i=4;i>=0;i--)
+-    printf("%016lX ", i64x2_extract_l(fp->v[i]));
+-  printf("\n");
++void fieldPairDumpRawL(FieldPair_t *fp) {
++    for (int i = 4; i >= 0; i--)
++        printf("%016" PRIX64 " ", i64x2_extract_l(fp->v[i]));
++    printf("\n");
+ }
+ 
+-void fieldPairDumpRawH(FieldPair_t* fp) {
+-  for(int i=4;i>=0;i--)
+-    printf("%016lX ", i64x2_extract_h(fp->v[i]));
+-  printf("\n");
++void fieldPairDumpRawH(FieldPair_t *fp) {
++    for (int i = 4; i >= 0; i--)
++        printf("%016" PRIX64 " ", i64x2_extract_h(fp->v[i]));
++    printf("\n");
+ }
+ 
+-void fieldPairDumpL(FieldPair_t* fp) {
+-  FieldPair_t local, one;
+-  uint64_t    hex[5];
+-
+-  one.v[0]=i64x2_splat(0x1L);
+-  one.v[1]=i64x2_splat(0x0L);
+-  one.v[2]=i64x2_splat(0x0L);
+-  one.v[3]=i64x2_splat(0x0L);
+-  one.v[4]=i64x2_splat(0x0L);
+-
+-  fieldPairResolveConvertMul(&local, fp, &one);
+-  fieldPairFullReduceResolve(&local, &local);
+-  for(int i=0;i<5;i++)
+-    hex[i]=i64x2_extract_l(local.v[i]);
+-
+-  hex[0]=hex[0] | (hex[1]<<51);
+-  hex[1]=(hex[1]>>13) | (hex[2]<<38);
+-  hex[2]=(hex[2]>>26) | (hex[3]<<25);
+-  hex[3]=(hex[3]>>39) | (hex[4]<<12);
+-  printf("%016lX%016lX%016lX%016lX\n", hex[3], hex[2], hex[1], hex[0]);
++void fieldPairDumpL(FieldPair_t *fp) {
++    FieldPair_t local, one;
++    uint64_t hex[5];
++
++    one.v[0] = i64x2_splat(0x1L);
++    one.v[1] = i64x2_splat(0x0L);
++    one.v[2] = i64x2_splat(0x0L);
++    one.v[3] = i64x2_splat(0x0L);
++    one.v[4] = i64x2_splat(0x0L);
++
++    fieldPairResolveConvertMul(&local, fp, &one);
++    fieldPairFullReduceResolve(&local, &local);
++    for (int i = 0; i < 5; i++)
++        hex[i] = i64x2_extract_l(local.v[i]);
++
++    hex[0] = hex[0] | (hex[1] << 51);
++    hex[1] = (hex[1] >> 13) | (hex[2] << 38);
++    hex[2] = (hex[2] >> 26) | (hex[3] << 25);
++    hex[3] = (hex[3] >> 39) | (hex[4] << 12);
++    printf("%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "\n", hex[3], hex[2], hex[1],
++           hex[0]);
+ }
+ 
+-void fieldPairDumpH(FieldPair_t* fp) {
+-  FieldPair_t local, one;
+-  uint64_t    hex[5];
+-
+-  one.v[0]=i64x2_splat(0x1L);
+-  one.v[1]=i64x2_splat(0x0L);
+-  one.v[2]=i64x2_splat(0x0L);
+-  one.v[3]=i64x2_splat(0x0L);
+-  one.v[4]=i64x2_splat(0x0L);
+-
+-  fieldPairResolveConvertMul(&local, fp, &one);
+-  fieldPairFullReduceResolve(&local, &local);
+-  for(int i=0;i<5;i++)
+-    hex[i]=i64x2_extract_h(local.v[i]);
+-  hex[0]=hex[0] | (hex[1]<<51);
+-  hex[1]=(hex[1]>>13) | (hex[2]<<38);
+-  hex[2]=(hex[2]>>26) | (hex[3]<<25);
+-  hex[3]=(hex[3]>>39) | (hex[4]<<12);
+-  printf("%016lX%016lX%016lX%016lX\n", hex[3], hex[2], hex[1], hex[0]);
++void fieldPairDumpH(FieldPair_t *fp) {
++    FieldPair_t local, one;
++    uint64_t hex[5];
++
++    one.v[0] = i64x2_splat(0x1L);
++    one.v[1] = i64x2_splat(0x0L);
++    one.v[2] = i64x2_splat(0x0L);
++    one.v[3] = i64x2_splat(0x0L);
++    one.v[4] = i64x2_splat(0x0L);
++
++    fieldPairResolveConvertMul(&local, fp, &one);
++    fieldPairFullReduceResolve(&local, &local);
++    for (int i = 0; i < 5; i++)
++        hex[i] = i64x2_extract_h(local.v[i]);
++    hex[0] = hex[0] | (hex[1] << 51);
++    hex[1] = (hex[1] >> 13) | (hex[2] << 38);
++    hex[2] = (hex[2] >> 26) | (hex[3] << 25);
++    hex[3] = (hex[3] >> 39) | (hex[4] << 12);
++    printf("%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "\n", hex[3], hex[2], hex[1],
++           hex[0]);
+ }
+ 
+ #endif
+diff --git a/yrrid/FieldPair.h b/yrrid/FieldPair.h
+old mode 100644
+new mode 100755
+index 43610c2..135f1df
+--- a/yrrid/FieldPair.h
++++ b/yrrid/FieldPair.h
+@@ -8,24 +8,23 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-void fieldPairLoad(FieldPair_t* fp, I128* f1, I128* f2);
+-void fieldPairExtractLL(FieldPair_t* r, FieldPair_t* f1, FieldPair_t* f2);
+-void fieldPairExtractHH(FieldPair_t* r, FieldPair_t* f1, FieldPair_t* f2);
+-
+-void fieldPairConvert(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairResolve(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairResolveConvert(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairReduce(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairReduceResolve(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairFullReduceResolve(FieldPair_t* r, FieldPair_t* fp);
+-void fieldPairAdd(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b);
+-void fieldPairSub(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b);
+-void fieldPairMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b);
+-void fieldPairConvertMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b);
+-void fieldPairResolveConvertMul(FieldPair_t* r, FieldPair_t* a, FieldPair_t* b);
++void fieldPairLoad(FieldPair_t *fp, I128 *f1, I128 *f2);
++void fieldPairExtractLL(FieldPair_t *r, FieldPair_t *f1, FieldPair_t *f2);
++void fieldPairExtractHH(FieldPair_t *r, FieldPair_t *f1, FieldPair_t *f2);
+ 
++void fieldPairConvert(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairResolve(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairResolveConvert(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairReduce(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairReduceResolve(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairFullReduceResolve(FieldPair_t *r, FieldPair_t *fp);
++void fieldPairAdd(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b);
++void fieldPairSub(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b);
++void fieldPairMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b);
++void fieldPairConvertMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b);
++void fieldPairResolveConvertMul(FieldPair_t *r, FieldPair_t *a, FieldPair_t *b);
+ 
+ #if defined(X86)
+-void fieldPairDumpL(FieldPair_t* fp);
+-void fieldPairDumpH(FieldPair_t* fp);
++void fieldPairDumpL(FieldPair_t *fp);
++void fieldPairDumpH(FieldPair_t *fp);
+ #endif
+diff --git a/yrrid/MSM.c b/yrrid/MSM.c
+old mode 100644
+new mode 100755
+index e0c9846..9d82a18
+--- a/yrrid/MSM.c
++++ b/yrrid/MSM.c
+@@ -10,639 +10,723 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-#include <stdint.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ 
+-#define MAX_N                    1048576     // 2^20
+-#define MAX_WORKERS              16
+-#define MAX_ACCUMULATE_BUCKETS   64*8192     // 16 windows of 32K   (16 bit window -> signed digits, means each window is 32K)
+-#define MAX_REDUCE_BUCKETS       1024
+-#define MAX_WINDOWS              18
+-#define SUM_BUCKETS_OFFSET       MAX_ACCUMULATE_BUCKETS
+-#define SOS_BUCKETS_OFFSET       (MAX_ACCUMULATE_BUCKETS+512)
+-
++#define MAX_N 2097152
++// #define MAX_N 1048576 // 2^20
++#define MAX_WORKERS 16
++#define MAX_ACCUMULATE_BUCKETS                                                                     \
++    64 * 8192 // 16 windows of 32K   (16 bit window -> signed digits, means each window is 32K)
++#define MAX_REDUCE_BUCKETS 1024
++#define MAX_WINDOWS 18
++#define SUM_BUCKETS_OFFSET MAX_ACCUMULATE_BUCKETS
++#define SOS_BUCKETS_OFFSET (MAX_ACCUMULATE_BUCKETS + 512)
++
++// clang-format off
+ #include "SIMD.h"
+ #include "Types.h"
+ #include "FieldPair.h"
+ #include "EC.h"
+-
+-I128     sharedResult[4];
+-I128     sharedSourcePoints[MAX_N*4];
+-I128     sharedPoints[MAX_N*7];
+-I128     sharedScalars[MAX_N*2];
+-I128     sharedBuckets[(MAX_ACCUMULATE_BUCKETS + MAX_REDUCE_BUCKETS)*10];
+-
+-// We are going to do an upfront sort of the scalars, to generate list of points to add to each bucket.
+-// This is done with two sorting steps.  First we sort all additions into bins, where each bin consists of
+-// 64 consecutive buckets.  We then sort the bins.
+-
+-uint32_t sharedBucketAdditions[MAX_N*MAX_WINDOWS];                // Each 32-bit value represents a point that needs to be added to a bucket
+-uint32_t sharedBucketCounts[MAX_ACCUMULATE_BUCKETS];              // Number of points in each bucket
+-uint32_t sharedBucketBases[MAX_ACCUMULATE_BUCKETS];               // Start offset (in sharedBucketAdditions) for each bucket
+-
+-uint32_t sharedBinAdditions[MAX_N*MAX_WINDOWS];                   // Here we track points being added to bins of 64 buckets and the bucket within the bin
+-uint32_t sharedBinCounts[8193];                                   // Number of points in each bin of 64 buckets.
+-uint32_t sharedBinBases[8193];                                    // Start offset (in sharedBinAdditions) for each bin of 64 buckets.
+-
+-uint32_t sharedThreadStarts[MAX_WORKERS*1024];
+-uint32_t sharedThreadBinCounts[MAX_WORKERS*8193];
+-uint32_t sharedThreadBinBases[MAX_WORKERS*8193];
+-
+-uint32_t __attribute__ ((aligned (16)))    sharedPointCount;
+-uint32_t __attribute__ ((aligned (16)))    sharedWorkerIndex;
+-uint32_t __attribute__ ((aligned (16)))    sharedScalarIndex;
+-uint32_t __attribute__ ((aligned (16)))    sharedBinIndex;
+-uint32_t __attribute__ ((aligned (16)))    sharedMontgomeryIndex;
+-uint32_t __attribute__ ((aligned (16)))    sharedAccumulationIndex;
+-uint32_t __attribute__ ((aligned (16)))    sharedReductionIndex;
+-
+-int32_t   __attribute__ ((aligned (16)))   sharedNotification;
+-Barrier_t __attribute__ ((aligned (16)))   sharedBarriers[10];
+-
++// clang-format on
++
++I128 sharedResult[4];
++I128 sharedSourcePoints[MAX_N * 4];
++I128 sharedPoints[MAX_N * 7];
++I128 sharedScalars[MAX_N * 2];
++I128 sharedBuckets[(MAX_ACCUMULATE_BUCKETS + MAX_REDUCE_BUCKETS) * 10];
++
++// We are going to do an upfront sort of the scalars, to generate list of points to add to each
++// bucket. This is done with two sorting steps.  First we sort all additions into bins, where each
++// bin consists of 64 consecutive buckets.  We then sort the bins.
++
++uint32_t sharedBucketAdditions[MAX_N * MAX_WINDOWS]; // Each 32-bit value represents a point that
++                                                     // needs to be added to a bucket
++uint32_t sharedBucketCounts[MAX_ACCUMULATE_BUCKETS]; // Number of points in each bucket
++uint32_t sharedBucketBases[MAX_ACCUMULATE_BUCKETS];  // Start offset (in sharedBucketAdditions) for
++                                                     // each bucket
++
++uint32_t sharedBinAdditions[MAX_N * MAX_WINDOWS]; // Here we track points being added to bins of 64
++                                                  // buckets and the bucket within the bin
++uint32_t sharedBinCounts[8193];                   // Number of points in each bin of 64 buckets.
++uint32_t sharedBinBases[8193]; // Start offset (in sharedBinAdditions) for each bin of 64 buckets.
++
++uint32_t sharedThreadStarts[MAX_WORKERS * 1024];
++uint32_t sharedThreadBinCounts[MAX_WORKERS * 8193];
++uint32_t sharedThreadBinBases[MAX_WORKERS * 8193];
++
++ALIGN_TYPE(16, uint32_t) sharedPointCount;
++ALIGN_TYPE(16, uint32_t) sharedWorkerIndex;
++ALIGN_TYPE(16, uint32_t) sharedScalarIndex;
++ALIGN_TYPE(16, uint32_t) sharedBinIndex;
++ALIGN_TYPE(16, uint32_t) sharedMontgomeryIndex;
++ALIGN_TYPE(16, uint32_t) sharedAccumulationIndex;
++ALIGN_TYPE(16, uint32_t) sharedReductionIndex;
++
++ALIGN_TYPE(16, int32_t) sharedNotification;
++ALIGN_TYPE(16, Barrier_t) sharedBarriers[10];
++
++// clang-format off
+ #include "Atomic.c"
+ #include "Barrier.c"
+ #include "FieldInv.c"
+ #include "FieldPair.c"
+ #include "Split.c"
+-
+ #include "EC.c"
++// clang-format on
+ 
+ #if defined(WASM)
+ 
+-void* memset(void* address, int byte, unsigned long length) {
+-  uint8_t* byteAddress=(uint8_t*)address;
++void *memset(void *address, int byte, unsigned long length) {
++    uint8_t *byteAddress = (uint8_t *)address;
+ 
+-  for(int i=0;i<length;i++)
+-    byteAddress[i]=byte;
+-  return address;
++    for (int i = 0; i < length; i++)
++        byteAddress[i] = byte;
++    return address;
+ }
+ 
+-void* memcpy(void* dest, const void* src, unsigned long  count) {
+-  uint8_t* byteDest=(uint8_t*)dest;
+-  uint8_t* byteSrc=(uint8_t*)src;
++void *memcpy(void *dest, const void *src, unsigned long count) {
++    uint8_t *byteDest = (uint8_t *)dest;
++    uint8_t *byteSrc = (uint8_t *)src;
+ 
+-  for(int i=0;i<count;i++)
+-    byteDest[i]=byteSrc[i];
+-  return byteDest;
++    for (int i = 0; i < count; i++)
++        byteDest[i] = byteSrc[i];
++    return byteDest;
+ }
+ 
+-uint32_t* resultAddress() {
+-  return (uint32_t*)&sharedResult[0];
+-}
++uint32_t *resultAddress() { return (uint32_t *)&sharedResult[0]; }
+ 
+-uint32_t* pointsAddress() {
+-  return (uint32_t*)&sharedSourcePoints[0];
+-}
++uint32_t *pointsAddress() { return (uint32_t *)&sharedSourcePoints[0]; }
+ 
+-uint32_t* scalarsAddress() {
+-  return (uint32_t*)&sharedScalars[0];
+-}
++uint32_t *scalarsAddress() { return (uint32_t *)&sharedScalars[0]; }
+ 
+ #endif
+ 
+ // We are going to do a two phase binning sort.  In the first phase, we will bin 64 Pippinger
+ // buckets into each bin.
+ 
+-uint32_t sort14CountBins(uint32_t workerID, I128* scalars, uint32_t scalarCount) {
+-  uint32_t  buckets[18], bucket, noSign, nextStart=0, i;
+-  uint32_t* threadStarts=&sharedThreadStarts[workerID*1024];
+-  uint32_t* threadCounts=&sharedThreadBinCounts[workerID*8193];
+-
+-  if(workerID>=MAX_WORKERS) return 0;
+-
+-  while(true) {
+-    i=atomic_add(&sharedScalarIndex, 1024);
+-    if(i>=scalarCount) break;
+-    threadStarts[nextStart++]=i;
+-    for(int j=i;j<i+1024;j++) {
+-      if(j>=scalarCount) break;
+-      modSplit14(buckets, scalars+j*2);
+-      for(int k=0;k<18;k++) {
+-        bucket=buckets[k];
+-        if(bucket==0xFFFFFFFF)
+-          continue;
+-        noSign=bucket & 0x7FFFFFFF;
+-        threadCounts[noSign>>6]++;
+-      }
++uint32_t sort14CountBins(uint32_t workerID, I128 *scalars, uint32_t scalarCount) {
++    uint32_t buckets[18], bucket, noSign, nextStart = 0, i;
++    uint32_t *threadStarts = &sharedThreadStarts[workerID * 1024];
++    uint32_t *threadCounts = &sharedThreadBinCounts[workerID * 8193];
++
++    if (workerID >= MAX_WORKERS)
++        return 0;
++
++    while (true) {
++        i = atomic_add(&sharedScalarIndex, 1024);
++        if (i >= scalarCount)
++            break;
++        threadStarts[nextStart++] = i;
++        for (int j = i; j < i + 1024; j++) {
++            if (j >= scalarCount)
++                break;
++            modSplit14(buckets, scalars + j * 2);
++            for (int k = 0; k < 18; k++) {
++                bucket = buckets[k];
++                if (bucket == 0xFFFFFFFF)
++                    continue;
++                noSign = bucket & 0x7FFFFFFF;
++                threadCounts[noSign >> 6]++;
++            }
++        }
+     }
+-  }
+-  return nextStart;
++    return nextStart;
+ }
+ 
+-uint32_t sort16CountBins(uint32_t workerID, I128* scalars, uint32_t scalarCount) {
+-  uint32_t  buckets[16], bucket, noSign, nextStart=0, i;
+-  uint32_t* threadStarts=&sharedThreadStarts[workerID*1024];
+-  uint32_t* threadCounts=&sharedThreadBinCounts[workerID*8193];
+-
+-  if(workerID>=MAX_WORKERS) return 0;
+-
+-  while(true) {
+-    i=atomic_add(&sharedScalarIndex, 1024);
+-    if(i>=scalarCount) break;
+-    threadStarts[nextStart++]=i;
+-    for(int j=i;j<i+1024;j++) {
+-      if(j>=scalarCount) break;
+-      split16(buckets, scalars+j*2);
+-      for(int k=0;k<16;k++) {
+-        bucket=buckets[k];
+-        if(bucket==0xFFFFFFFF)
+-          continue;
+-        noSign=bucket & 0x7FFFFFFF;
+-        threadCounts[noSign>>6]++;
+-      }
++uint32_t sort16CountBins(uint32_t workerID, I128 *scalars, uint32_t scalarCount) {
++    uint32_t buckets[16], bucket, noSign, nextStart = 0, i;
++    uint32_t *threadStarts = &sharedThreadStarts[workerID * 1024];
++    uint32_t *threadCounts = &sharedThreadBinCounts[workerID * 8193];
++
++    if (workerID >= MAX_WORKERS)
++        return 0;
++
++    while (true) {
++        i = atomic_add(&sharedScalarIndex, 1024);
++        if (i >= scalarCount)
++            break;
++        threadStarts[nextStart++] = i;
++        for (int j = i; j < i + 1024; j++) {
++            if (j >= scalarCount)
++                break;
++            split16(buckets, scalars + j * 2);
++            for (int k = 0; k < 16; k++) {
++                bucket = buckets[k];
++                if (bucket == 0xFFFFFFFF)
++                    continue;
++                noSign = bucket & 0x7FFFFFFF;
++                threadCounts[noSign >> 6]++;
++            }
++        }
+     }
+-  }
+-  return nextStart;
++    return nextStart;
+ }
+ 
+ void sortCountPrefixScan(uint32_t workerCount, uint32_t binCount) {
+-  uint32_t next=0;
+-
+-  if(workerCount>MAX_WORKERS)
+-    workerCount=MAX_WORKERS;
+-
+-  // Set sharedThreadBinBases to the exclusive prefix sum of sharedThreadBinCounts.
+-  for(int j=0;j<binCount;j++) {
+-    sharedBinBases[j]=next;
+-    for(int k=0;k<workerCount;k++) {
+-      sharedThreadBinBases[k*8193 + j]=next;
+-      next+=sharedThreadBinCounts[k*8193 + j];
++    uint32_t next = 0;
++
++    if (workerCount > MAX_WORKERS)
++        workerCount = MAX_WORKERS;
++
++    // Set sharedThreadBinBases to the exclusive prefix sum of sharedThreadBinCounts.
++    for (int j = 0; j < binCount; j++) {
++        sharedBinBases[j] = next;
++        for (int k = 0; k < workerCount; k++) {
++            sharedThreadBinBases[k * 8193 + j] = next;
++            next += sharedThreadBinCounts[k * 8193 + j];
++        }
++        sharedBinCounts[j] = next - sharedBinBases[j];
+     }
+-    sharedBinCounts[j]=next-sharedBinBases[j];
+-  }
+-  sharedBinBases[binCount]=next;
++    sharedBinBases[binCount] = next;
+ }
+ 
+-void sort14PartitionBins(uint32_t workerID, I128* scalars, uint32_t scalarCount, uint32_t startCount) {
+-  uint32_t  i, buckets[18], bucket, noSign, sign;
+-  uint32_t* threadStarts=&sharedThreadStarts[workerID*1024];
+-  uint32_t* threadBases=&sharedThreadBinBases[workerID*8193];
+-
+-  if(workerID>=MAX_WORKERS) return;
+-
+-  for(int s=0;s<startCount;s++) {
+-    i=threadStarts[s];
+-    for(int j=i;j<i+1024;j++) {
+-      if(j>=scalarCount) break;
+-      split14(buckets, scalars+j*2);
+-      for(int k=0;k<18;k++) {
+-        bucket=buckets[k];
+-        if(bucket==0xFFFFFFFF)
+-          continue;
+-        noSign=bucket & 0x7FFFFFFF;
+-        sign=bucket & 0x80000000;
+-        sharedBinAdditions[threadBases[noSign>>6]++] = j + ((bucket & 0x3F)<<21) + (sign>>11);
+-      }
++void sort14PartitionBins(uint32_t workerID, I128 *scalars, uint32_t scalarCount,
++                         uint32_t startCount) {
++    uint32_t i, buckets[18], bucket, noSign, sign;
++    uint32_t *threadStarts = &sharedThreadStarts[workerID * 1024];
++    uint32_t *threadBases = &sharedThreadBinBases[workerID * 8193];
++
++    if (workerID >= MAX_WORKERS)
++        return;
++
++    for (int s = 0; s < startCount; s++) {
++        i = threadStarts[s];
++        for (int j = i; j < i + 1024; j++) {
++            if (j >= scalarCount)
++                break;
++            split14(buckets, scalars + j * 2);
++            for (int k = 0; k < 18; k++) {
++                bucket = buckets[k];
++                if (bucket == 0xFFFFFFFF)
++                    continue;
++                noSign = bucket & 0x7FFFFFFF;
++                sign = bucket & 0x80000000;
++                sharedBinAdditions[threadBases[noSign >> 6]++] =
++                    j + ((bucket & 0x3F) << 21) + (sign >> 11);
++            }
++        }
+     }
+-  }
+ }
+ 
+-void sort16PartitionBins(uint32_t workerID, I128* scalars, uint32_t scalarCount, uint32_t startCount) {
+-  uint32_t  i, buckets[16], bucket, noSign, sign;
+-  uint32_t* threadStarts=&sharedThreadStarts[workerID*1024];
+-  uint32_t* threadBases=&sharedThreadBinBases[workerID*8193];
+-
+-  if(workerID>=MAX_WORKERS) return;
+-
+-  for(int s=0;s<startCount;s++) {
+-    i=threadStarts[s];
+-    for(int j=i;j<i+1024;j++) {
+-      if(j>=scalarCount) break;
+-      split16(buckets, scalars+j*2);
+-      for(int k=0;k<16;k++) {
+-        bucket=buckets[k];
+-        if(bucket==0xFFFFFFFF)
+-          continue;
+-        noSign=bucket & 0x7FFFFFFF;
+-        sign=bucket & 0x80000000;
+-        sharedBinAdditions[threadBases[noSign>>6]++] = j + ((bucket & 0x3F)<<21) + (sign>>11);
+-      }
++void sort16PartitionBins(uint32_t workerID, I128 *scalars, uint32_t scalarCount,
++                         uint32_t startCount) {
++    uint32_t i, buckets[16], bucket, noSign, sign;
++    uint32_t *threadStarts = &sharedThreadStarts[workerID * 1024];
++    uint32_t *threadBases = &sharedThreadBinBases[workerID * 8193];
++
++    if (workerID >= MAX_WORKERS)
++        return;
++
++    for (int s = 0; s < startCount; s++) {
++        i = threadStarts[s];
++        for (int j = i; j < i + 1024; j++) {
++            if (j >= scalarCount)
++                break;
++            split16(buckets, scalars + j * 2);
++            for (int k = 0; k < 16; k++) {
++                bucket = buckets[k];
++                if (bucket == 0xFFFFFFFF)
++                    continue;
++                noSign = bucket & 0x7FFFFFFF;
++                sign = bucket & 0x80000000;
++                sharedBinAdditions[threadBases[noSign >> 6]++] =
++                    j + ((bucket & 0x3F) << 21) + (sign >> 11);
++            }
++        }
+     }
+-  }
+ }
+ 
+ void sortBin(uint32_t bin, uint32_t left, uint32_t right) {
+-  uint32_t* localBucketCounts = &sharedBucketCounts[64*bin];
+-  uint32_t* localBucketBases = &sharedBucketBases[64*bin];
+-  uint32_t  localBases[64];
+-  uint32_t  bucket;
+-
+-  // Use bin sorting again to sort the group into individual buckets.  We could write a more complex version of this
+-  // algorithm that worked in-place (and save 72MB of memory).  But for the sake of simplicity we do out of place sorting.
+-
+-  // zero out the counts
+-  for(int i=0;i<64;i++)
+-    localBucketCounts[i]=0;
+-
+-  // count the number in each of the 64 sub-bins
+-  for(int i=left;i<right;i++)
+-    localBucketCounts[sharedBinAdditions[i]>>21]++;
+-
+-  // generate a prefix sum
+-  localBases[0]=left;
+-  localBucketBases[0]=left;
+-  for(int i=1;i<64;i++) {
+-    localBases[i]=localBases[i-1] + localBucketCounts[i-1];
+-    localBucketBases[i]=localBases[i];
+-  }
+-
+-  // sort the data
+-  for(int i=left;i<right;i++) {
+-    bucket=sharedBinAdditions[i]>>21;
+-    sharedBucketAdditions[localBases[bucket]++]=sharedBinAdditions[i] & 0x1FFFFF;
+-  }
++    uint32_t *localBucketCounts = &sharedBucketCounts[64 * bin];
++    uint32_t *localBucketBases = &sharedBucketBases[64 * bin];
++    uint32_t localBases[64];
++    uint32_t bucket;
++
++    // Use bin sorting again to sort the group into individual buckets.  We could write a more
++    // complex version of this algorithm that worked in-place (and save 72MB of memory).  But for
++    // the sake of simplicity we do out of place sorting.
++
++    // zero out the counts
++    for (int i = 0; i < 64; i++)
++        localBucketCounts[i] = 0;
++
++    // count the number in each of the 64 sub-bins
++    for (int i = left; i < right; i++)
++        localBucketCounts[sharedBinAdditions[i] >> 21]++;
++
++    // generate a prefix sum
++    localBases[0] = left;
++    localBucketBases[0] = left;
++    for (int i = 1; i < 64; i++) {
++        localBases[i] = localBases[i - 1] + localBucketCounts[i - 1];
++        localBucketBases[i] = localBases[i];
++    }
++
++    // sort the data
++    for (int i = left; i < right; i++) {
++        bucket = sharedBinAdditions[i] >> 21;
++        sharedBucketAdditions[localBases[bucket]++] = sharedBinAdditions[i] & 0x1FFFFF;
++    }
+ }
+ 
+ void sortBins(uint32_t workerID, uint32_t binCount) {
+-  uint32_t i;
+-
+-  while(true) {
+-    i=atomic_add(&sharedBinIndex, 4);
+-    for(int j=i;j<i+4;j++) {
+-      if(j>=binCount) return;
+-      sortBin(j, sharedBinBases[j], sharedBinBases[j+1]);
++    uint32_t i;
++
++    while (true) {
++        i = atomic_add(&sharedBinIndex, 4);
++        for (int j = i; j < i + 4; j++) {
++            if (j >= binCount)
++                return;
++            sortBin(j, sharedBinBases[j], sharedBinBases[j + 1]);
++        }
+     }
+-  }
+ }
+ 
+ void processPoints(uint32_t workerID, uint32_t pointCount) {
+-  PointPairXYT_t pair;
+-  FieldPair_t    rSquared;
+-  uint32_t       i;
+-
+-  rSquared.v[0]=D2I(f64x2_splat(490307797410143.0));              // rSquared mod P
+-  rSquared.v[1]=D2I(f64x2_splat(1586333332603263.0));
+-  rSquared.v[2]=D2I(f64x2_splat(585170321528478.0));
+-  rSquared.v[3]=D2I(f64x2_splat(1638276889425352.0));
+-  rSquared.v[4]=D2I(f64x2_splat(87054710614137.0));
+-
+-  if((pointCount & 0x01)!=0) {
+-    sharedSourcePoints[pointCount*4+0]=i64x2_splat(0L);
+-    sharedSourcePoints[pointCount*4+1]=i64x2_splat(0L);
+-    sharedSourcePoints[pointCount*4+2]=i64x2_make(0xC396FFFFFFFFFFFAL, 0xE60136071FFFFFF9L);
+-    sharedSourcePoints[pointCount*4+3]=i64x2_make(0xBBC63149D6B1DFF7L, 0x0FFB9FC862F41FF9L);
+-  }
+-
+-  while(true) {
+-    i=atomic_add(&sharedMontgomeryIndex, 64);
+-    if(i>=pointCount)
+-      break;
+-    for(int j=i;j<i+64;j+=2) {
+-      if(j>=pointCount)
+-        break;
+-      fieldPairLoad(&pair.x, &sharedSourcePoints[j*4+0], &sharedSourcePoints[j*4+4]);
+-      fieldPairLoad(&pair.y, &sharedSourcePoints[j*4+2], &sharedSourcePoints[j*4+6]);
+-
+-      fieldPairConvert(&pair.x, &pair.x);
+-      fieldPairConvert(&pair.y, &pair.y);
+-      fieldPairMul(&pair.x, &pair.x, &rSquared);
+-      fieldPairMul(&pair.y, &pair.y, &rSquared);
+-      fieldPairReduceResolve(&pair.x, &pair.x);
+-      fieldPairReduceResolve(&pair.y, &pair.y);
+-
+-      fieldPairConvertMul(&pair.t, &pair.x, &pair.y);
+-      fieldPairFullReduceResolve(&pair.t, &pair.t);
+-
+-      pointPairXYT_store(&sharedPoints[j*7+0], &sharedPoints[j*7+7], &pair);
++    PointPairXYT_t pair;
++    FieldPair_t rSquared;
++    uint32_t i;
++
++    rSquared.v[0] = D2I(f64x2_splat(490307797410143.0)); // rSquared mod P
++    rSquared.v[1] = D2I(f64x2_splat(1586333332603263.0));
++    rSquared.v[2] = D2I(f64x2_splat(585170321528478.0));
++    rSquared.v[3] = D2I(f64x2_splat(1638276889425352.0));
++    rSquared.v[4] = D2I(f64x2_splat(87054710614137.0));
++
++    if ((pointCount & 0x01) != 0) {
++        sharedSourcePoints[pointCount * 4 + 0] = i64x2_splat(0L);
++        sharedSourcePoints[pointCount * 4 + 1] = i64x2_splat(0L);
++        sharedSourcePoints[pointCount * 4 + 2] =
++            i64x2_make(0xC396FFFFFFFFFFFAL, 0xE60136071FFFFFF9L);
++        sharedSourcePoints[pointCount * 4 + 3] =
++            i64x2_make(0xBBC63149D6B1DFF7L, 0x0FFB9FC862F41FF9L);
+     }
+-  }
+-}
+ 
+-uint32_t nextBucket(uint32_t i, uint32_t* last, I128* halfAcc, int32_t* bucket, uint32_t* count, uint32_t* base, uint32_t bucketCount) {
+-  uint32_t point, localCount, localBase, stop;
+-  bool     negate;
+-
+-  localCount=sharedBucketCounts[i];
+-  while(localCount<=1 || i==*last) {
+-    if(i==*last) {
+-      i=atomic_add(&sharedAccumulationIndex, 512);
+-      stop=i+512;
+-      *last=(stop>bucketCount) ? bucketCount : stop;
+-      if(i>=bucketCount) {
+-        *bucket=-1;
+-        return bucketCount;
+-      }
+-      localCount=sharedBucketCounts[i];
++    while (true) {
++        i = atomic_add(&sharedMontgomeryIndex, 64);
++        if (i >= pointCount)
++            break;
++        for (int j = i; j < i + 64; j += 2) {
++            if (j >= pointCount)
++                break;
++            fieldPairLoad(&pair.x, &sharedSourcePoints[j * 4 + 0], &sharedSourcePoints[j * 4 + 4]);
++            fieldPairLoad(&pair.y, &sharedSourcePoints[j * 4 + 2], &sharedSourcePoints[j * 4 + 6]);
++
++            fieldPairConvert(&pair.x, &pair.x);
++            fieldPairConvert(&pair.y, &pair.y);
++            fieldPairMul(&pair.x, &pair.x, &rSquared);
++            fieldPairMul(&pair.y, &pair.y, &rSquared);
++            fieldPairReduceResolve(&pair.x, &pair.x);
++            fieldPairReduceResolve(&pair.y, &pair.y);
++
++            fieldPairConvertMul(&pair.t, &pair.x, &pair.y);
++            fieldPairFullReduceResolve(&pair.t, &pair.t);
++
++            pointPairXYT_store(&sharedPoints[j * 7 + 0], &sharedPoints[j * 7 + 7], &pair);
++        }
+     }
+-    else {
+-      if(localCount==0)
+-        pointXYTZ_zero(&sharedBuckets[i*10]);
+-      else {
+-        point=sharedBucketAdditions[sharedBucketBases[i]];
+-        negate=(point>>20)!=0;
+-        point=point & 0xFFFFF;
+-        pointXYTZ_prepare(&sharedBuckets[i*10], &sharedPoints[point*7], negate);
+-      }
+-      localCount=sharedBucketCounts[++i];
++}
++
++uint32_t nextBucket(uint32_t i, uint32_t *last, I128 *halfAcc, int32_t *bucket, uint32_t *count,
++                    uint32_t *base, uint32_t bucketCount) {
++    uint32_t point, localCount, localBase, stop;
++    bool negate;
++
++    localCount = sharedBucketCounts[i];
++    while (localCount <= 1 || i == *last) {
++        if (i == *last) {
++            i = atomic_add(&sharedAccumulationIndex, 512);
++            stop = i + 512;
++            *last = (stop > bucketCount) ? bucketCount : stop;
++            if (i >= bucketCount) {
++                *bucket = -1;
++                return bucketCount;
++            }
++            localCount = sharedBucketCounts[i];
++        } else {
++            if (localCount == 0)
++                pointXYTZ_zero(&sharedBuckets[i * 10]);
++            else {
++                point = sharedBucketAdditions[sharedBucketBases[i]];
++                negate = (point >> 20) != 0;
++                point = point & 0xFFFFF;
++                pointXYTZ_prepare(&sharedBuckets[i * 10], &sharedPoints[point * 7], negate);
++            }
++            localCount = sharedBucketCounts[++i];
++        }
+     }
+-  }
+-  localBase=sharedBucketBases[i];
+-  point=sharedBucketAdditions[localBase];
+-  negate=(point>>20)!=0;
+-  point=point & 0xFFFFF;
+-  pointXYTZ_prepare(halfAcc, &sharedPoints[point*7], negate);
+-  *bucket=i++;
+-  *count=localCount-1;
+-  *base=localBase+1;
+-  return i;
++    localBase = sharedBucketBases[i];
++    point = sharedBucketAdditions[localBase];
++    negate = (point >> 20) != 0;
++    point = point & 0xFFFFF;
++    pointXYTZ_prepare(halfAcc, &sharedPoints[point * 7], negate);
++    *bucket = i++;
++    *count = localCount - 1;
++    *base = localBase + 1;
++    return i;
+ }
+ 
+ void accumulateBuckets(uint32_t workerID, uint32_t bucketCount) {
+-  PointPairXYTZ_t acc;
+-  PointPairXYT_t  pt;
+-  uint32_t        count, countL=0, countH=0, last=0;
+-  int32_t         bucketL, bucketH;
+-  uint32_t        baseL, baseH;
+-  uint32_t        pointL, pointH;
+-  bool            negateL, negateH;
+-  I128            ptL[10], ptH[10];
+-  int             i=0;
+-
+-  while(true) {
+-    if(countL==0)
+-      i=nextBucket(i, &last, ptL, &bucketL, &countL, &baseL, bucketCount);
+-    if(countH==0)
+-      i=nextBucket(i, &last, ptH, &bucketH, &countH, &baseH, bucketCount);
+-    if((bucketL | bucketH)==-1)
+-      break;
+-    pointPairXYTZ_loadXYTZ(&acc, ptL, ptH);
+-    count=countL<=countH ? countL : countH;
+-    for(int k=0;k<count;k++) {
+-      pointL=sharedBucketAdditions[baseL++];
+-      negateL=(pointL>>20)!=0;
+-      pointL=pointL & 0xFFFFF;
+-      pointH=sharedBucketAdditions[baseH++];
+-      negateH=(pointH>>20)!=0;
+-      pointH=pointH & 0xFFFFF;
+-      pointXYT_prepare(ptL, &sharedPoints[pointL*7], negateL);
+-      pointXYT_prepare(ptH, &sharedPoints[pointH*7], negateH);
+-      pointPairXYT_load(&pt, ptL, ptH);
+-      pointPairXYTZ_accumulateXYT(&acc, &pt);
+-    }
+-    countL-=count;
+-    countH-=count;
+-    pointPairXYTZ_store(ptL, ptH, &acc);
+-    if(countL==0) {
+-      for(int j=0;j<10;j++)
+-        sharedBuckets[bucketL*10+j]=ptL[j];
+-    }
+-    if(countH==0) {
+-      for(int j=0;j<10;j++)
+-        sharedBuckets[bucketH*10+j]=ptH[j];
+-    }
+-  }
+-
+-  if(bucketL!=-1 || bucketH!=-1) {
+-    if(bucketH!=-1) {
+-      bucketL=bucketH;
+-      countL=countH;
+-      baseL=baseH;
+-      for(int j=0;j<10;j++)
+-        ptL[j]=ptH[j];
++    PointPairXYTZ_t acc;
++    PointPairXYT_t pt;
++    uint32_t count, countL = 0, countH = 0, last = 0;
++    int32_t bucketL, bucketH;
++    uint32_t baseL, baseH;
++    uint32_t pointL, pointH;
++    bool negateL, negateH;
++    I128 ptL[10], ptH[10];
++    int i = 0;
++
++    while (true) {
++        if (countL == 0)
++            i = nextBucket(i, &last, ptL, &bucketL, &countL, &baseL, bucketCount);
++        if (countH == 0)
++            i = nextBucket(i, &last, ptH, &bucketH, &countH, &baseH, bucketCount);
++        if ((bucketL | bucketH) == -1)
++            break;
++        pointPairXYTZ_loadXYTZ(&acc, ptL, ptH);
++        count = countL <= countH ? countL : countH;
++        for (int k = 0; k < count; k++) {
++            pointL = sharedBucketAdditions[baseL++];
++            negateL = (pointL >> 20) != 0;
++            pointL = pointL & 0xFFFFF;
++            pointH = sharedBucketAdditions[baseH++];
++            negateH = (pointH >> 20) != 0;
++            pointH = pointH & 0xFFFFF;
++            pointXYT_prepare(ptL, &sharedPoints[pointL * 7], negateL);
++            pointXYT_prepare(ptH, &sharedPoints[pointH * 7], negateH);
++            pointPairXYT_load(&pt, ptL, ptH);
++            pointPairXYTZ_accumulateXYT(&acc, &pt);
++        }
++        countL -= count;
++        countH -= count;
++        pointPairXYTZ_store(ptL, ptH, &acc);
++        if (countL == 0) {
++            for (int j = 0; j < 10; j++)
++                sharedBuckets[bucketL * 10 + j] = ptL[j];
++        }
++        if (countH == 0) {
++            for (int j = 0; j < 10; j++)
++                sharedBuckets[bucketH * 10 + j] = ptH[j];
++        }
+     }
+ 
+-    pointXYTZ_zero(ptH);
+-    pointPairXYTZ_loadXYTZ(&acc, ptL, ptL);
+-    for(int k=0;k<countL;k++) {
+-      pointL=sharedBucketAdditions[baseL++];
+-      negateL=(pointL>>20)!=0;
+-      pointL=pointL & 0xFFFFF;
+-      pointXYT_prepare(ptL, &sharedPoints[pointL*7], negateL);
+-      pointPairXYT_load(&pt, ptL, ptH);
+-      pointPairXYTZ_accumulateXYT(&acc, &pt);
++    if (bucketL != -1 || bucketH != -1) {
++        if (bucketH != -1) {
++            bucketL = bucketH;
++            countL = countH;
++            baseL = baseH;
++            for (int j = 0; j < 10; j++)
++                ptL[j] = ptH[j];
++        }
++
++        pointXYTZ_zero(ptH);
++        pointPairXYTZ_loadXYTZ(&acc, ptL, ptL);
++        for (int k = 0; k < countL; k++) {
++            pointL = sharedBucketAdditions[baseL++];
++            negateL = (pointL >> 20) != 0;
++            pointL = pointL & 0xFFFFF;
++            pointXYT_prepare(ptL, &sharedPoints[pointL * 7], negateL);
++            pointPairXYT_load(&pt, ptL, ptH);
++            pointPairXYTZ_accumulateXYT(&acc, &pt);
++        }
++        pointPairXYTZ_store(&sharedBuckets[bucketL * 10], ptH, &acc);
+     }
+-    pointPairXYTZ_store(&sharedBuckets[bucketL*10], ptH, &acc);
+-  }
+ }
+ 
+ void reduceBuckets(uint32_t bucketCount) {
+-  PointPairXYTZ_t acc;           // sos in L, sum in H
+-  PointPairXYTZ_t pt;
+-  I128            zero[10];
+-  uint32_t        group, offset;
+-
+-  pointXYTZ_zero(zero);
+-  while(true) {
+-    group=atomic_add(&sharedReductionIndex, 1);
+-    offset=group*1024;
+-    if(offset>=bucketCount)
+-      return;
+-    pointPairXYTZ_loadXYTZ(&acc, zero, &sharedBuckets[(offset+1023)*10]);
+-    for(int i=1022;i>=0;i--) {
+-      pointPairXYTZ_loadH_XYTZ(&pt, &acc, &sharedBuckets[(offset+i)*10]);
+-      pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++    PointPairXYTZ_t acc; // sos in L, sum in H
++    PointPairXYTZ_t pt;
++    I128 zero[10];
++    uint32_t group, offset;
++
++    pointXYTZ_zero(zero);
++    while (true) {
++        group = atomic_add(&sharedReductionIndex, 1);
++        offset = group * 1024;
++        if (offset >= bucketCount)
++            return;
++        pointPairXYTZ_loadXYTZ(&acc, zero, &sharedBuckets[(offset + 1023) * 10]);
++        for (int i = 1022; i >= 0; i--) {
++            pointPairXYTZ_loadH_XYTZ(&pt, &acc, &sharedBuckets[(offset + i) * 10]);
++            pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++        }
++        pointPairXYTZ_loadH_XYTZ(&pt, &acc, zero);
++        pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++        pointPairXYTZ_store(&sharedBuckets[(SOS_BUCKETS_OFFSET + group) * 10],
++                            &sharedBuckets[(SUM_BUCKETS_OFFSET + group) * 10], &acc);
+     }
+-    pointPairXYTZ_loadH_XYTZ(&pt, &acc, zero);
+-    pointPairXYTZ_accumulateXYTZ(&acc, &pt);
+-    pointPairXYTZ_store(&sharedBuckets[(SOS_BUCKETS_OFFSET+group)*10], &sharedBuckets[(SUM_BUCKETS_OFFSET+group)*10], &acc);
+-  }
+ }
+ 
+ void reduceWindows(uint32_t windowCount, uint32_t reductionsPerWindow, uint32_t windowBits) {
+-  PointPairXYTZ_t acc;           // sos in L, sum in H
+-  PointPairXYTZ_t pt;
+-  FieldPair_t     inv, xy, one;
+-  I128            zero[10];
+-  uint32_t        group, offset;
+-  I128            ws[MAX_WINDOWS*10], sum[10];
+-
+-  pointXYTZ_zero(zero);
+-  for(int w=0;w<windowCount;w++) {
+-    pointPairXYTZ_loadXYTZ(&acc, zero, &sharedBuckets[(SUM_BUCKETS_OFFSET + w*reductionsPerWindow + reductionsPerWindow-1)*10]);
+-    for(int i=reductionsPerWindow-2;i>=1;i--) {
+-      pointPairXYTZ_loadH_XYTZ(&pt, &acc, &sharedBuckets[(SUM_BUCKETS_OFFSET + w*reductionsPerWindow + i)*10]);
+-      pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++    PointPairXYTZ_t acc; // sos in L, sum in H
++    PointPairXYTZ_t pt;
++    FieldPair_t inv, xy, one;
++    I128 zero[10];
++    uint32_t group, offset;
++    I128 ws[MAX_WINDOWS * 10], sum[10];
++
++    pointXYTZ_zero(zero);
++    for (int w = 0; w < windowCount; w++) {
++        pointPairXYTZ_loadXYTZ(&acc, zero,
++                               &sharedBuckets[(SUM_BUCKETS_OFFSET + w * reductionsPerWindow +
++                                               reductionsPerWindow - 1) *
++                                              10]);
++        for (int i = reductionsPerWindow - 2; i >= 1; i--) {
++            pointPairXYTZ_loadH_XYTZ(
++                &pt, &acc, &sharedBuckets[(SUM_BUCKETS_OFFSET + w * reductionsPerWindow + i) * 10]);
++            pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++        }
++        pointPairXYTZ_loadH_XYTZ(&pt, &acc, zero);
++        pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++        pointPairXYTZ_store(&ws[w * 10], sum, &acc);
+     }
+-    pointPairXYTZ_loadH_XYTZ(&pt, &acc, zero);
+-    pointPairXYTZ_accumulateXYTZ(&acc, &pt);
+-    pointPairXYTZ_store(&ws[w*10], sum, &acc);
+-  }
+-  for(int w=0;w<windowCount;w+=2) {
+-    pointPairXYTZ_loadXYTZ(&acc, &ws[w*10], &ws[w*10+10]);
+-    for(int i=0;i<10;i++)
+-      pointPairXYTZ_accumulateXYTZ_unified(&acc, &acc);
+-    for(int i=0;i<reductionsPerWindow;i++) {
+-      pointPairXYTZ_loadXYTZ(&pt, &sharedBuckets[(SOS_BUCKETS_OFFSET + w*reductionsPerWindow + i)*10],
+-                                  &sharedBuckets[(SOS_BUCKETS_OFFSET + (w+1)*reductionsPerWindow + i)*10]);
+-      pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++    for (int w = 0; w < windowCount; w += 2) {
++        pointPairXYTZ_loadXYTZ(&acc, &ws[w * 10], &ws[w * 10 + 10]);
++        for (int i = 0; i < 10; i++)
++            pointPairXYTZ_accumulateXYTZ_unified(&acc, &acc);
++        for (int i = 0; i < reductionsPerWindow; i++) {
++            pointPairXYTZ_loadXYTZ(
++                &pt, &sharedBuckets[(SOS_BUCKETS_OFFSET + w * reductionsPerWindow + i) * 10],
++                &sharedBuckets[(SOS_BUCKETS_OFFSET + (w + 1) * reductionsPerWindow + i) * 10]);
++            pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++        }
++        pointPairXYTZ_store(&ws[w * 10], &ws[(w + 1) * 10], &acc);
+     }
+-    pointPairXYTZ_store(&ws[w*10], &ws[(w+1)*10], &acc);
+-  }
+ 
+-  pointPairXYTZ_loadXYTZ(&acc, &ws[(windowCount-1)*10], zero);
+-  for(int w=windowCount-2;w>=0;w--) {
+-    for(int i=0;i<windowBits;i++)
+-      pointPairXYTZ_accumulateXYTZ_unified(&acc, &acc);
+-    pointPairXYTZ_loadXYTZ(&pt, &ws[w*10], zero);
+-    pointPairXYTZ_accumulateXYTZ(&acc, &pt);
+-  }
++    pointPairXYTZ_loadXYTZ(&acc, &ws[(windowCount - 1) * 10], zero);
++    for (int w = windowCount - 2; w >= 0; w--) {
++        for (int i = 0; i < windowBits; i++)
++            pointPairXYTZ_accumulateXYTZ_unified(&acc, &acc);
++        pointPairXYTZ_loadXYTZ(&pt, &ws[w * 10], zero);
++        pointPairXYTZ_accumulateXYTZ(&acc, &pt);
++    }
+ 
+-  fieldPairInvL(&inv, &acc.z);
++    fieldPairInvL(&inv, &acc.z);
+ 
+-  fieldPairExtractLL(&xy, &acc.x, &acc.y);
+-  fieldPairResolveConvertMul(&xy, &xy, &inv);
++    fieldPairExtractLL(&xy, &acc.x, &acc.y);
++    fieldPairResolveConvertMul(&xy, &xy, &inv);
+ 
+-  one.v[0]=i64x2_splat(0x1L);
+-  one.v[1]=i64x2_splat(0x0L);
+-  one.v[2]=i64x2_splat(0x0L);
+-  one.v[3]=i64x2_splat(0x0L);
+-  one.v[4]=i64x2_splat(0x0L);
++    one.v[0] = i64x2_splat(0x1L);
++    one.v[1] = i64x2_splat(0x0L);
++    one.v[2] = i64x2_splat(0x0L);
++    one.v[3] = i64x2_splat(0x0L);
++    one.v[4] = i64x2_splat(0x0L);
+ 
+-  fieldPairResolveConvertMul(&xy, &xy, &one);
+-  fieldPairFullReduceResolve(&xy, &xy);
++    fieldPairResolveConvertMul(&xy, &xy, &one);
++    fieldPairFullReduceResolve(&xy, &xy);
+ 
+-  fieldPairStore(&sharedResult[0], &sharedResult[2], &xy);
++    fieldPairStore(&sharedResult[0], &sharedResult[2], &xy);
+ }
+ 
+ void initializeCounters(uint32_t pointCount) {
+-  sharedPointCount=pointCount;
+-  sharedWorkerIndex=0;
+-  sharedScalarIndex=0;
+-  sharedBinIndex=0;
+-  sharedMontgomeryIndex=0;
+-  sharedAccumulationIndex=0;
+-  sharedReductionIndex=0;
+-
+-  for(int i=0;i<10;i++) {
+-    sharedBarriers[i].lock=0;
+-    sharedBarriers[i].workerCount=0;
+-    sharedBarriers[i].checkedIn=0;
+-  }
+-
+-  for(int i=0;i<MAX_WORKERS*8193;i++)
+-    sharedThreadBinCounts[i]=0;
++    sharedPointCount = pointCount;
++    sharedWorkerIndex = 0;
++    sharedScalarIndex = 0;
++    sharedBinIndex = 0;
++    sharedMontgomeryIndex = 0;
++    sharedAccumulationIndex = 0;
++    sharedReductionIndex = 0;
++
++    for (int i = 0; i < 10; i++) {
++        sharedBarriers[i].lock = 0;
++        sharedBarriers[i].workerCount = 0;
++        sharedBarriers[i].checkedIn = 0;
++    }
++
++    for (int i = 0; i < MAX_WORKERS * 8193; i++)
++        sharedThreadBinCounts[i] = 0;
+ }
+ 
++#if defined(X86)
++bool logTiming = false;
++uint64_t clockMS();
++#endif
++
+ void computeMSM(uint32_t bits) {
+-  uint32_t workerID, starts;
+-  uint32_t windowCount, bucketCount, reductionsPerWindow;
+-
+-  if(bits==14) {
+-    windowCount=18;
+-    bucketCount=2304;
+-    reductionsPerWindow=8;
+-  }
+-  else if(bits==16) {
+-    windowCount=16;
+-    bucketCount=8192;
+-    reductionsPerWindow=32;
+-  }
+-  else
+-    return;
+-
+-  workerID=atomic_add(&sharedWorkerIndex, 1);
+-
+-  /* START OF SORTING */
+-
+-    //sorting phase 1
+-    if(bits==14)
+-      starts=sort14CountBins(workerID, sharedScalars, sharedPointCount);
+-    else if(bits==16)
+-      starts=sort16CountBins(workerID, sharedScalars, sharedPointCount);
++    uint32_t workerID, starts;
++    uint32_t windowCount, bucketCount, reductionsPerWindow;
++
++    if (bits == 14) {
++        windowCount = 18;
++        bucketCount = 2304;
++        reductionsPerWindow = 8;
++    } else if (bits == 16) {
++        windowCount = 16;
++        bucketCount = 8192;
++        reductionsPerWindow = 32;
++    } else
++        return;
++
++    workerID = atomic_add(&sharedWorkerIndex, 1);
++
++    /* START OF SORTING */
++
++#if defined(X86)
++    uint64_t start = clockMS();
++#endif
++    // sorting phase 1
++    if (bits == 14)
++        starts = sort14CountBins(workerID, sharedScalars, sharedPointCount);
++    else if (bits == 16)
++        starts = sort16CountBins(workerID, sharedScalars, sharedPointCount);
+ 
+     barrier(0, workerID);
+ 
+-    //sorting phase 2
+-    if(workerID==0)
+-      sortCountPrefixScan(sharedWorkerIndex, bucketCount);
++#if defined(X86)
++    if (logTiming && workerID == 0)
++        printf("Splitting scalars took %" PRIu64 " ms\n", clockMS() - start);
++    start = clockMS();
++#endif
++
++    // sorting phase 2
++    if (workerID == 0)
++        sortCountPrefixScan(sharedWorkerIndex, bucketCount);
+ 
+     barrier(1, workerID);
+ 
+-    //sorting phase 3
++    // sorting phase 3
+ 
+-    if(bits==14)
+-      sort14PartitionBins(workerID, sharedScalars, sharedPointCount, starts);
+-    else if(bits==16)
+-      sort16PartitionBins(workerID, sharedScalars, sharedPointCount, starts);
++    if (bits == 14)
++        sort14PartitionBins(workerID, sharedScalars, sharedPointCount, starts);
++    else if (bits == 16)
++        sort16PartitionBins(workerID, sharedScalars, sharedPointCount, starts);
+ 
+     barrier(2, workerID);
+ 
+-    //sorting phase 4
++    // sorting phase 4
+     sortBins(workerID, bucketCount);
+ 
+-  /* END OF SORTING */
++    /* END OF SORTING */
++
++    barrier(3, workerID);
+ 
+-  barrier(3, workerID);
++    processPoints(workerID, sharedPointCount);
++
++    barrier(4, workerID);
++
++#if defined(X86)
++    if (logTiming && workerID == 0)
++        printf("Intra-bucket reduction took %" PRIu64 " ms\n", clockMS() - start);
++    start = clockMS();
++#endif
+ 
+-  processPoints(workerID, sharedPointCount);
++    accumulateBuckets(workerID, 64 * bucketCount);
+ 
+-  barrier(4, workerID);
++    barrier(5, workerID);
+ 
+-  accumulateBuckets(workerID, 64*bucketCount);
++    reduceBuckets(64 * bucketCount);
++    // reduceBuckets(64*8192);
+ 
+-  barrier(5, workerID);
++#if defined(X86)
++    if (logTiming && workerID == 0)
++        printf("Inter-bucket reduction took %" PRIu64 " ms\n", clockMS() - start);
++    start = clockMS();
++#endif
+ 
+-  reduceBuckets(64*bucketCount);
+-  // reduceBuckets(64*8192);
++    barrier(6, workerID);
+ 
+-  barrier(6, workerID);
++    if (workerID == 0)
++        reduceWindows(windowCount, reductionsPerWindow, bits);
+ 
+-  if(workerID==0)
+-    reduceWindows(windowCount, reductionsPerWindow, bits);
++    barrier(7, workerID);
+ 
+-  barrier(7, workerID);
++#if defined(X86)
++    if (logTiming && workerID == 0)
++        printf("Final addition took %" PRIu64 " ms\n", clockMS() - start);
++#endif
+ }
+ 
+ #if defined(X86)
+ 
++#ifdef _MSC_VER
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#else
+ #include <sys/time.h>
++#endif
+ 
++#include <inttypes.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
++
+ #include "Reader.c"
+ 
+ uint64_t clockMS() {
++#ifdef _MSC_VER
++    return GetTickCount();
++#else
+     struct timeval te;
+     gettimeofday(&te, NULL); // get current time
+-    uint64_t milliseconds = ((uint64_t)te.tv_sec)*1000L + ((uint64_t)te.tv_usec)/1000L; // calculate milliseconds
++    uint64_t milliseconds =
++        ((uint64_t)te.tv_sec) * 1000L + ((uint64_t)te.tv_usec) / 1000L; // calculate milliseconds
+     return milliseconds;
++#endif
+ }
+ 
+-int main(int argc, const char** argv) {
+-  uint32_t  count, bits=14;
+-  I128*     points;
+-  I128*     scalars;
+-  uint64_t  timer;
+-
+-  if(argc<2) {
+-    fprintf(stderr, "Usage: %s <count>\n", argv[0]);
+-    fprintf(stderr, "Reads <count> XY point values from points.hex, and <count> scalars from scalars.hex\n");
+-    fprintf(stderr, "and computes and prints out the MSM result.\n");
+-    exit(1);
+-  }
+-
+-  count=atoi(argv[1]);
+-  if(argc==3)
+-    bits=atoi(argv[2]);
+-
+-  FILE* pointsFile=fopen("points.hex", "r");
+-  FILE* scalarsFile=fopen("scalars.hex", "r");
+-
+-  // Load the points and scalars
+-  for(int i=0;i<count;i++) {
+-    parseHex((uint8_t*)(sharedSourcePoints+i*4), pointsFile, 32);
+-    parseHex((uint8_t*)(sharedSourcePoints+i*4+2), pointsFile, 32);
+-    parseHex((uint8_t*)(sharedScalars+i*2), scalarsFile, 32);
+-  }
+-  printf("Parse complete\n");
+-
+-  initializeCounters(count);
+-  timer=-clockMS();
+-  #pragma omp parallel
+-  {
+-    computeMSM(bits);
+-  }
+-  timer+=clockMS();
+-
+-
+-  printf("%016lX%016lX%016lX%016lX\n", i64x2_extract_h(sharedResult[1]), i64x2_extract_l(sharedResult[1]),
+-                                       i64x2_extract_h(sharedResult[0]), i64x2_extract_l(sharedResult[0]));
+-  printf("%016lX%016lX%016lX%016lX\n", i64x2_extract_h(sharedResult[3]), i64x2_extract_l(sharedResult[3]),
+-                                       i64x2_extract_h(sharedResult[2]), i64x2_extract_l(sharedResult[2]));
+-
+-  printf("Workers=%d\n", sharedWorkerIndex);
+-  printf("Running time: %ld MS\n", timer);
++#ifndef NO_MAIN
++int main(int argc, const char **argv) {
++    uint32_t count, bits = 14;
++    I128 *points;
++    I128 *scalars;
++    uint64_t timer;
++
++    if (argc < 2) {
++        fprintf(stderr, "Usage: %s <count>\n", argv[0]);
++        fprintf(stderr, "Reads <count> XY point values from points.hex, and <count> scalars from "
++                        "scalars.hex\n");
++        fprintf(stderr, "and computes and prints out the MSM result.\n");
++        exit(1);
++    }
++
++    count = atoi(argv[1]);
++    if (argc == 3)
++        bits = atoi(argv[2]);
++
++    FILE *pointsFile = fopen("points.hex", "r");
++    FILE *scalarsFile = fopen("scalars.hex", "r");
++
++    // Load the points and scalars
++    for (int i = 0; i < count; i++) {
++        parseHex((uint8_t *)(sharedSourcePoints + i * 4), pointsFile, 32);
++        parseHex((uint8_t *)(sharedSourcePoints + i * 4 + 2), pointsFile, 32);
++        parseHex((uint8_t *)(sharedScalars + i * 2), scalarsFile, 32);
++    }
++    printf("Parse complete\n");
++
++    initializeCounters(count);
++    timer = -clockMS();
++#pragma omp parallel
++    { computeMSM(bits); }
++    timer += clockMS();
++
++    printf("%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "\n",
++           i64x2_extract_h(sharedResult[1]), i64x2_extract_l(sharedResult[1]),
++           i64x2_extract_h(sharedResult[0]), i64x2_extract_l(sharedResult[0]));
++    printf("%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "%016" PRIX64 "\n",
++           i64x2_extract_h(sharedResult[3]), i64x2_extract_l(sharedResult[3]),
++           i64x2_extract_h(sharedResult[2]), i64x2_extract_l(sharedResult[2]));
++
++    printf("Workers=%d\n", sharedWorkerIndex);
++    printf("Running time: %" PRIu64 " MS\n", timer);
++}
++#endif
+ 
++void yrrid_msm(int count, int bits, const uint64_t *points, const uint64_t *scalars,
++               uint64_t *result) {
++    memcpy(sharedSourcePoints, points, count * 64);
++    memcpy(sharedScalars, scalars, count * 32);
++    uint64_t start = clockMS();
++    logTiming = true;
++    initializeCounters(count);
++#pragma omp parallel
++    { computeMSM(bits); }
++    printf("Total time is %" PRIu64 " ms\n", clockMS() - start);
++    printf("Used %d workers\n", sharedWorkerIndex < MAX_WORKERS ? sharedWorkerIndex : MAX_WORKERS);
++    logTiming = false;
++    memcpy(result, sharedResult, 64);
+ }
+ 
+ #endif
+diff --git a/yrrid/Reader.c b/yrrid/Reader.c
+old mode 100644
+new mode 100755
+index e4004f8..123e580
+--- a/yrrid/Reader.c
++++ b/yrrid/Reader.c
+@@ -8,48 +8,60 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-bool parseHex(uint8_t* buffer, FILE* file, int bytes) {
+-  int next=0, count, nibble, current;
+-  int nibbles[bytes*2];
+-
+-  for(int i=0;i<bytes;i++) {
+-    buffer[i]=0;
+-    nibbles[2*i+0]=0;
+-    nibbles[2*i+1]=0;
+-  }
+-
+-  current=getc(file);
+-  while(current==' ' || current=='\r' || current=='\n' || current=='\t' || current==-1) {
+-    if(current==-1)
+-      return false;
+-    current=getc(file);
+-  }
+-
+-  for(int i=0;i<bytes*2;i++) {
+-    if(current>='0' && current<='9')
+-      nibble=current-'0';
+-    else if(current>='a' && current<='f')
+-      nibble=current-'a'+10;
+-    else if(current>='A' && current<='F')
+-      nibble=current-'A'+10;
+-    else
+-      break;
+-    nibbles[next++]=nibble;
+-    current=getc(file);
+-  }
+-
+-  if(current!='\r' && current!='\n' && current!='\t' && current!=' ' && current!=-1) {
+-    printf("Bad hex value in input file\n");
+-    exit(1);
+-  }
+-
+-  count=next;
+-  next=0;
+-  for(int i=0;i<count;i++) {
+-    if(i%2==0)
+-      buffer[i/2]+=nibbles[count-1-i];
+-    else
+-      buffer[i/2]+=nibbles[count-1-i]*16;
+-  }
+-  return true;
++bool parseHex(uint8_t *buffer, FILE *file, int bytes) {
++    int next = 0, count, nibble, current;
++#ifdef _MSC_VER
++    int *nibbles = (int *)malloc(bytes * 2 * sizeof(int));
++#else
++    int nibbles[bytes * 2];
++#endif
++
++    for (int i = 0; i < bytes; i++) {
++        buffer[i] = 0;
++        nibbles[2 * i + 0] = 0;
++        nibbles[2 * i + 1] = 0;
++    }
++
++    current = getc(file);
++    while (current == ' ' || current == '\r' || current == '\n' || current == '\t' ||
++           current == -1) {
++        if (current == -1) {
++#ifdef _MSC_VER
++            free(nibbles);
++#endif
++            return false;
++        }
++        current = getc(file);
++    }
++
++    for (int i = 0; i < bytes * 2; i++) {
++        if (current >= '0' && current <= '9')
++            nibble = current - '0';
++        else if (current >= 'a' && current <= 'f')
++            nibble = current - 'a' + 10;
++        else if (current >= 'A' && current <= 'F')
++            nibble = current - 'A' + 10;
++        else
++            break;
++        nibbles[next++] = nibble;
++        current = getc(file);
++    }
++
++    if (current != '\r' && current != '\n' && current != '\t' && current != ' ' && current != -1) {
++        printf("Bad hex value in input file\n");
++        exit(1);
++    }
++
++    count = next;
++    next = 0;
++    for (int i = 0; i < count; i++) {
++        if (i % 2 == 0)
++            buffer[i / 2] += nibbles[count - 1 - i];
++        else
++            buffer[i / 2] += nibbles[count - 1 - i] * 16;
++    }
++#ifdef _MSC_VER
++    free(nibbles);
++#endif
++    return true;
+ }
+diff --git a/yrrid/README b/yrrid/README
+old mode 100644
+new mode 100755
+index aac64f9..8191263
+--- a/yrrid/README
++++ b/yrrid/README
+@@ -1,4 +1,5 @@
+-The codebase is implemented in C.  It was developed, debugged and tested using C and x86 SIMD instructions and
++T
++e codebase is implemented in C.  It was developed, debugged and tested using C and x86 SIMD instructions and
+ cross compiled using clang-17 for WASM.   
+ 
+ To build and run the development version of MSM use the following commands:
+diff --git a/yrrid/SIMD.h b/yrrid/SIMD.h
+old mode 100644
+new mode 100755
+index a32ba96..975d829
+--- a/yrrid/SIMD.h
++++ b/yrrid/SIMD.h
+@@ -9,192 +9,116 @@ Author(s):  Niall Emmart
+ ***/
+ 
+ #if !defined(WASM) && !defined(X86)
+-  #error Please compile with -DWASM or -DX86
++#error Please compile with -DWASM or -DX86
+ #endif
+ 
+ #if defined(WASM)
+ 
+-  #include <wasm_simd128.h>
++#include <wasm_simd128.h>
+ 
+-  typedef v128_t I128;
+-  typedef v128_t F128;
++typedef v128_t I128;
++typedef v128_t F128;
+ 
+-  inline F128 I2D(I128 x) {
+-    return x;
+-  }
++inline F128 I2D(I128 x) { return x; }
+ 
+-  inline I128 D2I(F128 x) {
+-    return x;
+-  }
++inline I128 D2I(F128 x) { return x; }
+ 
+-  inline I128 i64x2_splat(uint64_t x) {
+-    return wasm_i64x2_splat(x);
+-  }
++inline I128 i64x2_splat(uint64_t x) { return wasm_i64x2_splat(x); }
+ 
+-  inline F128 f64x2_splat(double x) {
+-    return wasm_f64x2_splat(x);
+-  }
++inline F128 f64x2_splat(double x) { return wasm_f64x2_splat(x); }
+ 
+-  inline I128 i64x2_make(uint64_t l0, uint64_t l1) {
+-    return wasm_u64x2_make(l0, l1);
+-  }
++inline I128 i64x2_make(uint64_t l0, uint64_t l1) { return wasm_u64x2_make(l0, l1); }
+ 
+-  inline I128 i32x4_make(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
++inline I128 i32x4_make(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
+     return wasm_u32x4_make(w0, w1, w2, w3);
+-  }
++}
+ 
+-  inline I128 i64x2_and(I128 a, I128 b) {
+-    return wasm_v128_and(a, b);
+-  }
++inline I128 i64x2_and(I128 a, I128 b) { return wasm_v128_and(a, b); }
+ 
+-  inline I128 i64x2_or(I128 a, I128 b) {
+-    return wasm_v128_or(a, b);
+-  }
++inline I128 i64x2_or(I128 a, I128 b) { return wasm_v128_or(a, b); }
+ 
+-  inline I128 i64x2_xor(I128 a, I128 b) {
+-    return wasm_v128_xor(a, b);
+-  }
++inline I128 i64x2_xor(I128 a, I128 b) { return wasm_v128_xor(a, b); }
+ 
+-  inline I128 i64x2_add(I128 a, I128 b) {
+-    return wasm_i64x2_add(a, b);
+-  }
++inline I128 i64x2_add(I128 a, I128 b) { return wasm_i64x2_add(a, b); }
+ 
+-  inline I128 i64x2_sub(I128 a, I128 b) {
+-    return wasm_i64x2_sub(a, b);
+-  }
++inline I128 i64x2_sub(I128 a, I128 b) { return wasm_i64x2_sub(a, b); }
+ 
+-  inline I128 i64x2_shr(I128 x, int bits) {
+-    return wasm_i64x2_shr(x, bits);
+-  }
++inline I128 i64x2_shr(I128 x, int bits) { return wasm_i64x2_shr(x, bits); }
+ 
+-  inline I128 u64x2_shr(I128 x, int bits) {
+-    return wasm_u64x2_shr(x, bits);
+-  }
++inline I128 u64x2_shr(I128 x, int bits) { return wasm_u64x2_shr(x, bits); }
+ 
+-  inline I128 i64x2_shl(I128 x, int bits) {
+-    return wasm_i64x2_shl(x, bits);
+-  }
++inline I128 i64x2_shl(I128 x, int bits) { return wasm_i64x2_shl(x, bits); }
+ 
+-  inline F128 f64x2_sub(F128 a, F128 b) {
+-    return wasm_f64x2_sub(a, b);
+-  }
++inline F128 f64x2_sub(F128 a, F128 b) { return wasm_f64x2_sub(a, b); }
+ 
+-  inline F128 f64x2_fma(F128 a, F128 b, F128 c) {
+-    return wasm_f64x2_relaxed_madd(a, b, c);
+-  }
++inline F128 f64x2_fma(F128 a, F128 b, F128 c) { return wasm_f64x2_relaxed_madd(a, b, c); }
+ 
+-  inline uint64_t i64x2_extract_l(I128 x) {
+-    return wasm_i64x2_extract_lane(x, 0);
+-  }
++inline uint64_t i64x2_extract_l(I128 x) { return wasm_i64x2_extract_lane(x, 0); }
+ 
+-  inline uint64_t i64x2_extract_h(I128 x) {
+-    return wasm_i64x2_extract_lane(x, 1);
+-  }
++inline uint64_t i64x2_extract_h(I128 x) { return wasm_i64x2_extract_lane(x, 1); }
+ 
+-  inline I128 i64x2_extract_ll(I128 a, I128 b) {
+-    return wasm_v64x2_shuffle(a, b, 0, 2);
+-  }
++inline I128 i64x2_extract_ll(I128 a, I128 b) { return wasm_v64x2_shuffle(a, b, 0, 2); }
+ 
+-  inline I128 i64x2_extract_hh(I128 a, I128 b) {
+-    return wasm_v64x2_shuffle(a, b, 1, 3);
+-  }
++inline I128 i64x2_extract_hh(I128 a, I128 b) { return wasm_v64x2_shuffle(a, b, 1, 3); }
+ 
+-  inline I128 i64x2_extract_hl(I128 a, I128 b) {
+-    return wasm_v64x2_shuffle(a, b, 1, 2);
+-  }
++inline I128 i64x2_extract_hl(I128 a, I128 b) { return wasm_v64x2_shuffle(a, b, 1, 2); }
+ 
+ #endif
+ 
+ #if defined(X86)
+ 
+-  #include <immintrin.h>
++#include <immintrin.h>
+ 
+-  typedef __m128i I128;
+-  typedef __m128d F128;
++typedef __m128i I128;
++typedef __m128d F128;
+ 
+-  static inline F128 I2D(I128 x) {
+-    return _mm_castsi128_pd(x);
+-  }
++static inline F128 I2D(I128 x) { return _mm_castsi128_pd(x); }
+ 
+-  static inline I128 D2I(F128 x) {
+-    return _mm_castpd_si128(x);
+-  }
++static inline I128 D2I(F128 x) { return _mm_castpd_si128(x); }
+ 
+-  static inline I128 i64x2_splat(uint64_t x) {
+-    return _mm_set1_epi64x(x);
+-  }
++static inline I128 i64x2_splat(uint64_t x) { return _mm_set1_epi64x(x); }
+ 
+-  static inline F128 f64x2_splat(double x) {
+-    return _mm_set1_pd(x);
+-  }
++static inline F128 f64x2_splat(double x) { return _mm_set1_pd(x); }
+ 
+-  static inline I128 i64x2_make(uint64_t l0, uint64_t l1) {
+-    return _mm_set_epi64x(l1, l0);
+-  }
++static inline I128 i64x2_make(uint64_t l0, uint64_t l1) { return _mm_set_epi64x(l1, l0); }
+ 
+-  static inline I128 i32x4_make(uint32_t l0, uint32_t l1, uint32_t l2, uint32_t l3) {
++static inline I128 i32x4_make(uint32_t l0, uint32_t l1, uint32_t l2, uint32_t l3) {
+     return _mm_set_epi32(l3, l2, l1, l0);
+-  }
++}
+ 
+-  static inline I128 i64x2_and(I128 a, I128 b) {
+-    return _mm_and_si128(a, b);
+-  }
++static inline I128 i64x2_and(I128 a, I128 b) { return _mm_and_si128(a, b); }
+ 
+-  static inline I128 i64x2_or(I128 a, I128 b) {
+-    return _mm_or_si128(a, b);
+-  }
++static inline I128 i64x2_or(I128 a, I128 b) { return _mm_or_si128(a, b); }
+ 
+-  static inline I128 i64x2_xor(I128 a, I128 b) {
+-    return _mm_xor_si128(a, b);
+-  }
++static inline I128 i64x2_xor(I128 a, I128 b) { return _mm_xor_si128(a, b); }
+ 
+-  static inline I128 i64x2_add(I128 a, I128 b) {
+-    return _mm_add_epi64(a, b);
+-  }
++static inline I128 i64x2_add(I128 a, I128 b) { return _mm_add_epi64(a, b); }
+ 
+-  static inline I128 i64x2_sub(I128 a, I128 b) {
+-    return _mm_sub_epi64(a, b);
+-  }
++static inline I128 i64x2_sub(I128 a, I128 b) { return _mm_sub_epi64(a, b); }
+ 
+-  static inline I128 i64x2_shr(I128 x, int bits) {
+-    int64_t x0=_mm_extract_epi64(x, 0), x1=_mm_extract_epi64(x, 1);
++static inline I128 i64x2_shr(I128 x, int bits) {
++    int64_t x0 = _mm_extract_epi64(x, 0), x1 = _mm_extract_epi64(x, 1);
+ 
+-    return _mm_set_epi64x(x1>>bits, x0>>bits);
+-  }
++    return _mm_set_epi64x(x1 >> bits, x0 >> bits);
++}
+ 
+-  static inline I128 u64x2_shr(I128 x, int bits) {
+-    return _mm_srli_epi64(x, bits);
+-  }
++static inline I128 u64x2_shr(I128 x, int bits) { return _mm_srli_epi64(x, bits); }
+ 
+-  static inline I128 i64x2_shl(I128 x, int bits) {
+-    return _mm_slli_epi64(x, bits);
+-  }
++static inline I128 i64x2_shl(I128 x, int bits) { return _mm_slli_epi64(x, bits); }
+ 
+-  static inline F128 f64x2_sub(F128 a, F128 b) {
+-    return _mm_sub_pd(a, b);
+-  }
++static inline F128 f64x2_sub(F128 a, F128 b) { return _mm_sub_pd(a, b); }
+ 
+-  static inline F128 f64x2_fma(F128 a, F128 b, F128 c) {
+-    return _mm_fmadd_pd(a, b, c);
+-  }
++static inline F128 f64x2_fma(F128 a, F128 b, F128 c) { return _mm_fmadd_pd(a, b, c); }
+ 
+-  static inline uint64_t i64x2_extract_l(I128 x) {
+-    return _mm_extract_epi64(x, 0);
+-  }
++static inline uint64_t i64x2_extract_l(I128 x) { return _mm_extract_epi64(x, 0); }
+ 
+-  static inline uint64_t i64x2_extract_h(I128 x) {
+-    return _mm_extract_epi64(x, 1);
+-  }
++static inline uint64_t i64x2_extract_h(I128 x) { return _mm_extract_epi64(x, 1); }
+ 
+-  static inline I128 i64x2_extract_ll(I128 a, I128 b) {
+-    return _mm_unpacklo_epi64(a, b);
+-  }
++static inline I128 i64x2_extract_ll(I128 a, I128 b) { return _mm_unpacklo_epi64(a, b); }
+ 
+-  static inline I128 i64x2_extract_hh(I128 a, I128 b) {
+-    return _mm_unpackhi_epi64(a, b);
+-  }
++static inline I128 i64x2_extract_hh(I128 a, I128 b) { return _mm_unpackhi_epi64(a, b); }
+ 
+-  static inline I128 i64x2_extract_hl(I128 a, I128 b) {
++static inline I128 i64x2_extract_hl(I128 a, I128 b) {
+     return D2I(_mm_shuffle_pd(I2D(a), I2D(b), 0x01));
+-  }
++}
+ #endif
+diff --git a/yrrid/Split.c b/yrrid/Split.c
+old mode 100644
+new mode 100755
+index f030800..313a169
+--- a/yrrid/Split.c
++++ b/yrrid/Split.c
+@@ -8,200 +8,199 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-Field256_t scalarMultiples[55]={
+-  {0x0000000000000000L, 0x0000000000000000L, 0x0000000000000000L, 0x0000000000000000L},
+-  {0xB95AEE9AC33FD9FFL, 0x5293A3AFC43C8AFEL, 0x982D1347970DEC00L, 0x04AAD957A68B2955L},
+-  {0x72B5DD35867FB3FEL, 0xA527475F887915FDL, 0x305A268F2E1BD800L, 0x0955B2AF4D1652ABL},
+-  {0x2C10CBD049BF8DFDL, 0xF7BAEB0F4CB5A0FCL, 0xC88739D6C529C400L, 0x0E008C06F3A17C00L},
+-  {0xE56BBA6B0CFF67FCL, 0x4A4E8EBF10F22BFAL, 0x60B44D1E5C37B001L, 0x12AB655E9A2CA556L},
+-  {0x9EC6A905D03F41FBL, 0x9CE2326ED52EB6F9L, 0xF8E16065F3459C01L, 0x17563EB640B7CEABL},
+-  {0x582197A0937F1BFAL, 0xEF75D61E996B41F8L, 0x910E73AD8A538801L, 0x1C01180DE742F801L},
+-  {0x117C863B56BEF5F9L, 0x420979CE5DA7CCF7L, 0x293B86F521617402L, 0x20ABF1658DCE2157L},
+-  {0xCAD774D619FECFF8L, 0x949D1D7E21E457F5L, 0xC1689A3CB86F6002L, 0x2556CABD34594AACL},
+-  {0x84326370DD3EA9F7L, 0xE730C12DE620E2F4L, 0x5995AD844F7D4C02L, 0x2A01A414DAE47402L},
+-  {0x3D8D520BA07E83F6L, 0x39C464DDAA5D6DF3L, 0xF1C2C0CBE68B3803L, 0x2EAC7D6C816F9D57L},
+-  {0xF6E840A663BE5DF5L, 0x8C58088D6E99F8F1L, 0x89EFD4137D992403L, 0x335756C427FAC6ADL},
+-  {0xB0432F4126FE37F4L, 0xDEEBAC3D32D683F0L, 0x221CE75B14A71003L, 0x3802301BCE85F003L},
+-  {0x699E1DDBEA3E11F3L, 0x317F4FECF7130EEFL, 0xBA49FAA2ABB4FC04L, 0x3CAD097375111958L},
+-  {0x22F90C76AD7DEBF2L, 0x8412F39CBB4F99EEL, 0x52770DEA42C2E804L, 0x4157E2CB1B9C42AEL},
+-  {0xDC53FB1170BDC5F1L, 0xD6A6974C7F8C24ECL, 0xEAA42131D9D0D404L, 0x4602BC22C2276C03L},
+-  {0x95AEE9AC33FD9FF0L, 0x293A3AFC43C8AFEBL, 0x82D1347970DEC005L, 0x4AAD957A68B29559L},
+-  {0x4F09D846F73D79EFL, 0x7BCDDEAC08053AEAL, 0x1AFE47C107ECAC05L, 0x4F586ED20F3DBEAFL},
+-  {0x0864C6E1BA7D53EEL, 0xCE61825BCC41C5E9L, 0xB32B5B089EFA9805L, 0x54034829B5C8E804L},
+-  {0xC1BFB57C7DBD2DEDL, 0x20F5260B907E50E7L, 0x4B586E5036088406L, 0x58AE21815C54115AL},
+-  {0x7B1AA41740FD07ECL, 0x7388C9BB54BADBE6L, 0xE3858197CD167006L, 0x5D58FAD902DF3AAFL},
+-  {0x347592B2043CE1EBL, 0xC61C6D6B18F766E5L, 0x7BB294DF64245C06L, 0x6203D430A96A6405L},
+-  {0xEDD0814CC77CBBEAL, 0x18B0111ADD33F1E3L, 0x13DFA826FB324807L, 0x66AEAD884FF58D5BL},
+-  {0xA72B6FE78ABC95E9L, 0x6B43B4CAA1707CE2L, 0xAC0CBB6E92403407L, 0x6B5986DFF680B6B0L},
+-  {0x60865E824DFC6FE8L, 0xBDD7587A65AD07E1L, 0x4439CEB6294E2007L, 0x700460379D0BE006L},
+-  {0x19E14D1D113C49E7L, 0x106AFC2A29E992E0L, 0xDC66E1FDC05C0C08L, 0x74AF398F4397095BL},
+-  {0xD33C3BB7D47C23E6L, 0x62FE9FD9EE261DDEL, 0x7493F5455769F808L, 0x795A12E6EA2232B1L},
+-  {0x8C972A5297BBFDE5L, 0xB5924389B262A8DDL, 0x0CC1088CEE77E408L, 0x7E04EC3E90AD5C07L},
+-  {0x45F218ED5AFBD7E4L, 0x0825E739769F33DCL, 0xA4EE1BD48585D009L, 0x82AFC5963738855CL},
+-  {0xFF4D07881E3BB1E3L, 0x5AB98AE93ADBBEDAL, 0x3D1B2F1C1C93BC09L, 0x875A9EEDDDC3AEB2L},
+-  {0xB8A7F622E17B8BE2L, 0xAD4D2E98FF1849D9L, 0xD5484263B3A1A809L, 0x8C057845844ED807L},
+-  {0x7202E4BDA4BB65E1L, 0xFFE0D248C354D4D8L, 0x6D7555AB4AAF9409L, 0x90B0519D2ADA015DL},
+-  {0x2B5DD35867FB3FE0L, 0x527475F887915FD7L, 0x05A268F2E1BD800AL, 0x955B2AF4D1652AB3L},
+-  {0xE4B8C1F32B3B19DFL, 0xA50819A84BCDEAD5L, 0x9DCF7C3A78CB6C0AL, 0x9A06044C77F05408L},
+-  {0x9E13B08DEE7AF3DEL, 0xF79BBD58100A75D4L, 0x35FC8F820FD9580AL, 0x9EB0DDA41E7B7D5EL},
+-  {0x576E9F28B1BACDDDL, 0x4A2F6107D44700D3L, 0xCE29A2C9A6E7440BL, 0xA35BB6FBC506A6B3L},
+-  {0x10C98DC374FAA7DCL, 0x9CC304B798838BD2L, 0x6656B6113DF5300BL, 0xA80690536B91D009L},
+-  {0xCA247C5E383A81DBL, 0xEF56A8675CC016D0L, 0xFE83C958D5031C0BL, 0xACB169AB121CF95EL},
+-  {0x837F6AF8FB7A5BDAL, 0x41EA4C1720FCA1CFL, 0x96B0DCA06C11080CL, 0xB15C4302B8A822B4L},
+-  {0x3CDA5993BEBA35D9L, 0x947DEFC6E5392CCEL, 0x2EDDEFE8031EF40CL, 0xB6071C5A5F334C0AL},
+-  {0xF635482E81FA0FD8L, 0xE7119376A975B7CCL, 0xC70B032F9A2CE00CL, 0xBAB1F5B205BE755FL},
+-  {0xAF9036C94539E9D7L, 0x39A537266DB242CBL, 0x5F381677313ACC0DL, 0xBF5CCF09AC499EB5L},
+-  {0x68EB25640879C3D6L, 0x8C38DAD631EECDCAL, 0xF76529BEC848B80DL, 0xC407A86152D4C80AL},
+-  {0x224613FECBB99DD5L, 0xDECC7E85F62B58C9L, 0x8F923D065F56A40DL, 0xC8B281B8F95FF160L},
+-  {0xDBA102998EF977D4L, 0x31602235BA67E3C7L, 0x27BF504DF664900EL, 0xCD5D5B109FEB1AB6L},
+-  {0x94FBF134523951D3L, 0x83F3C5E57EA46EC6L, 0xBFEC63958D727C0EL, 0xD20834684676440BL},
+-  {0x4E56DFCF15792BD2L, 0xD687699542E0F9C5L, 0x581976DD2480680EL, 0xD6B30DBFED016D61L},
+-  {0x07B1CE69D8B905D1L, 0x291B0D45071D84C4L, 0xF0468A24BB8E540FL, 0xDB5DE717938C96B6L},
+-  {0xC10CBD049BF8DFD0L, 0x7BAEB0F4CB5A0FC2L, 0x88739D6C529C400FL, 0xE008C06F3A17C00CL},
+-  {0x7A67AB9F5F38B9CFL, 0xCE4254A48F969AC1L, 0x20A0B0B3E9AA2C0FL, 0xE4B399C6E0A2E962L},
+-  {0x33C29A3A227893CEL, 0x20D5F85453D325C0L, 0xB8CDC3FB80B81810L, 0xE95E731E872E12B7L},
+-  {0xED1D88D4E5B86DCDL, 0x73699C04180FB0BEL, 0x50FAD74317C60410L, 0xEE094C762DB93C0DL},
+-  {0xA678776FA8F847CCL, 0xC5FD3FB3DC4C3BBDL, 0xE927EA8AAED3F010L, 0xF2B425CDD4446562L},
+-  {0x5FD3660A6C3821CBL, 0x1890E363A088C6BCL, 0x8154FDD245E1DC11L, 0xF75EFF257ACF8EB8L},
+-  {0x192E54A52F77FBCAL, 0x6B24871364C551BBL, 0x19821119DCEFC811L, 0xFC09D87D215AB80EL},
++Field256_t scalarMultiples[55] = {
++    {0x0000000000000000L, 0x0000000000000000L, 0x0000000000000000L, 0x0000000000000000L},
++    {0xB95AEE9AC33FD9FFL, 0x5293A3AFC43C8AFEL, 0x982D1347970DEC00L, 0x04AAD957A68B2955L},
++    {0x72B5DD35867FB3FEL, 0xA527475F887915FDL, 0x305A268F2E1BD800L, 0x0955B2AF4D1652ABL},
++    {0x2C10CBD049BF8DFDL, 0xF7BAEB0F4CB5A0FCL, 0xC88739D6C529C400L, 0x0E008C06F3A17C00L},
++    {0xE56BBA6B0CFF67FCL, 0x4A4E8EBF10F22BFAL, 0x60B44D1E5C37B001L, 0x12AB655E9A2CA556L},
++    {0x9EC6A905D03F41FBL, 0x9CE2326ED52EB6F9L, 0xF8E16065F3459C01L, 0x17563EB640B7CEABL},
++    {0x582197A0937F1BFAL, 0xEF75D61E996B41F8L, 0x910E73AD8A538801L, 0x1C01180DE742F801L},
++    {0x117C863B56BEF5F9L, 0x420979CE5DA7CCF7L, 0x293B86F521617402L, 0x20ABF1658DCE2157L},
++    {0xCAD774D619FECFF8L, 0x949D1D7E21E457F5L, 0xC1689A3CB86F6002L, 0x2556CABD34594AACL},
++    {0x84326370DD3EA9F7L, 0xE730C12DE620E2F4L, 0x5995AD844F7D4C02L, 0x2A01A414DAE47402L},
++    {0x3D8D520BA07E83F6L, 0x39C464DDAA5D6DF3L, 0xF1C2C0CBE68B3803L, 0x2EAC7D6C816F9D57L},
++    {0xF6E840A663BE5DF5L, 0x8C58088D6E99F8F1L, 0x89EFD4137D992403L, 0x335756C427FAC6ADL},
++    {0xB0432F4126FE37F4L, 0xDEEBAC3D32D683F0L, 0x221CE75B14A71003L, 0x3802301BCE85F003L},
++    {0x699E1DDBEA3E11F3L, 0x317F4FECF7130EEFL, 0xBA49FAA2ABB4FC04L, 0x3CAD097375111958L},
++    {0x22F90C76AD7DEBF2L, 0x8412F39CBB4F99EEL, 0x52770DEA42C2E804L, 0x4157E2CB1B9C42AEL},
++    {0xDC53FB1170BDC5F1L, 0xD6A6974C7F8C24ECL, 0xEAA42131D9D0D404L, 0x4602BC22C2276C03L},
++    {0x95AEE9AC33FD9FF0L, 0x293A3AFC43C8AFEBL, 0x82D1347970DEC005L, 0x4AAD957A68B29559L},
++    {0x4F09D846F73D79EFL, 0x7BCDDEAC08053AEAL, 0x1AFE47C107ECAC05L, 0x4F586ED20F3DBEAFL},
++    {0x0864C6E1BA7D53EEL, 0xCE61825BCC41C5E9L, 0xB32B5B089EFA9805L, 0x54034829B5C8E804L},
++    {0xC1BFB57C7DBD2DEDL, 0x20F5260B907E50E7L, 0x4B586E5036088406L, 0x58AE21815C54115AL},
++    {0x7B1AA41740FD07ECL, 0x7388C9BB54BADBE6L, 0xE3858197CD167006L, 0x5D58FAD902DF3AAFL},
++    {0x347592B2043CE1EBL, 0xC61C6D6B18F766E5L, 0x7BB294DF64245C06L, 0x6203D430A96A6405L},
++    {0xEDD0814CC77CBBEAL, 0x18B0111ADD33F1E3L, 0x13DFA826FB324807L, 0x66AEAD884FF58D5BL},
++    {0xA72B6FE78ABC95E9L, 0x6B43B4CAA1707CE2L, 0xAC0CBB6E92403407L, 0x6B5986DFF680B6B0L},
++    {0x60865E824DFC6FE8L, 0xBDD7587A65AD07E1L, 0x4439CEB6294E2007L, 0x700460379D0BE006L},
++    {0x19E14D1D113C49E7L, 0x106AFC2A29E992E0L, 0xDC66E1FDC05C0C08L, 0x74AF398F4397095BL},
++    {0xD33C3BB7D47C23E6L, 0x62FE9FD9EE261DDEL, 0x7493F5455769F808L, 0x795A12E6EA2232B1L},
++    {0x8C972A5297BBFDE5L, 0xB5924389B262A8DDL, 0x0CC1088CEE77E408L, 0x7E04EC3E90AD5C07L},
++    {0x45F218ED5AFBD7E4L, 0x0825E739769F33DCL, 0xA4EE1BD48585D009L, 0x82AFC5963738855CL},
++    {0xFF4D07881E3BB1E3L, 0x5AB98AE93ADBBEDAL, 0x3D1B2F1C1C93BC09L, 0x875A9EEDDDC3AEB2L},
++    {0xB8A7F622E17B8BE2L, 0xAD4D2E98FF1849D9L, 0xD5484263B3A1A809L, 0x8C057845844ED807L},
++    {0x7202E4BDA4BB65E1L, 0xFFE0D248C354D4D8L, 0x6D7555AB4AAF9409L, 0x90B0519D2ADA015DL},
++    {0x2B5DD35867FB3FE0L, 0x527475F887915FD7L, 0x05A268F2E1BD800AL, 0x955B2AF4D1652AB3L},
++    {0xE4B8C1F32B3B19DFL, 0xA50819A84BCDEAD5L, 0x9DCF7C3A78CB6C0AL, 0x9A06044C77F05408L},
++    {0x9E13B08DEE7AF3DEL, 0xF79BBD58100A75D4L, 0x35FC8F820FD9580AL, 0x9EB0DDA41E7B7D5EL},
++    {0x576E9F28B1BACDDDL, 0x4A2F6107D44700D3L, 0xCE29A2C9A6E7440BL, 0xA35BB6FBC506A6B3L},
++    {0x10C98DC374FAA7DCL, 0x9CC304B798838BD2L, 0x6656B6113DF5300BL, 0xA80690536B91D009L},
++    {0xCA247C5E383A81DBL, 0xEF56A8675CC016D0L, 0xFE83C958D5031C0BL, 0xACB169AB121CF95EL},
++    {0x837F6AF8FB7A5BDAL, 0x41EA4C1720FCA1CFL, 0x96B0DCA06C11080CL, 0xB15C4302B8A822B4L},
++    {0x3CDA5993BEBA35D9L, 0x947DEFC6E5392CCEL, 0x2EDDEFE8031EF40CL, 0xB6071C5A5F334C0AL},
++    {0xF635482E81FA0FD8L, 0xE7119376A975B7CCL, 0xC70B032F9A2CE00CL, 0xBAB1F5B205BE755FL},
++    {0xAF9036C94539E9D7L, 0x39A537266DB242CBL, 0x5F381677313ACC0DL, 0xBF5CCF09AC499EB5L},
++    {0x68EB25640879C3D6L, 0x8C38DAD631EECDCAL, 0xF76529BEC848B80DL, 0xC407A86152D4C80AL},
++    {0x224613FECBB99DD5L, 0xDECC7E85F62B58C9L, 0x8F923D065F56A40DL, 0xC8B281B8F95FF160L},
++    {0xDBA102998EF977D4L, 0x31602235BA67E3C7L, 0x27BF504DF664900EL, 0xCD5D5B109FEB1AB6L},
++    {0x94FBF134523951D3L, 0x83F3C5E57EA46EC6L, 0xBFEC63958D727C0EL, 0xD20834684676440BL},
++    {0x4E56DFCF15792BD2L, 0xD687699542E0F9C5L, 0x581976DD2480680EL, 0xD6B30DBFED016D61L},
++    {0x07B1CE69D8B905D1L, 0x291B0D45071D84C4L, 0xF0468A24BB8E540FL, 0xDB5DE717938C96B6L},
++    {0xC10CBD049BF8DFD0L, 0x7BAEB0F4CB5A0FC2L, 0x88739D6C529C400FL, 0xE008C06F3A17C00CL},
++    {0x7A67AB9F5F38B9CFL, 0xCE4254A48F969AC1L, 0x20A0B0B3E9AA2C0FL, 0xE4B399C6E0A2E962L},
++    {0x33C29A3A227893CEL, 0x20D5F85453D325C0L, 0xB8CDC3FB80B81810L, 0xE95E731E872E12B7L},
++    {0xED1D88D4E5B86DCDL, 0x73699C04180FB0BEL, 0x50FAD74317C60410L, 0xEE094C762DB93C0DL},
++    {0xA678776FA8F847CCL, 0xC5FD3FB3DC4C3BBDL, 0xE927EA8AAED3F010L, 0xF2B425CDD4446562L},
++    {0x5FD3660A6C3821CBL, 0x1890E363A088C6BCL, 0x8154FDD245E1DC11L, 0xF75EFF257ACF8EB8L},
++    {0x192E54A52F77FBCAL, 0x6B24871364C551BBL, 0x19821119DCEFC811L, 0xFC09D87D215AB80EL},
+ };
+ 
+-void modSplit14(uint32_t* buckets, I128* scalar) {
+-  Field256_t s;
+-  uint64_t   mask = 0x3FFFL;
+-  uint32_t   multiple, add=0, shifted=0, zeroAdd, pos, neg;
+-  bool       zero;
+-
+-  s.f0=i64x2_extract_l(scalar[0]);
+-  s.f1=i64x2_extract_h(scalar[0]);
+-  s.f2=i64x2_extract_l(scalar[1]);
+-  s.f3=i64x2_extract_h(scalar[1]);
+-
+-  multiple=(s.f3>>32)*0xDB65247AL>>58;
+-
+-  // remove multiples of the curve order from the scalar
+-  field256Sub(&s, &s, &scalarMultiples[multiple]);
+-
+-  scalar[0]=i64x2_make(s.f0, s.f1);
+-  scalar[1]=i64x2_make(s.f2, s.f3);
+-
+-  buckets[0]= s.f0 & mask;
+-  buckets[1]=(s.f0 >> 14) & mask;
+-  buckets[2]=(s.f0 >> 28) & mask;
+-  buckets[3]=(s.f0 >> 42) & mask;
+-  buckets[4]=((s.f0 >> 56) | (s.f1 << 8)) & mask;
+-  buckets[5]=(s.f1 >> 6) & mask;
+-  buckets[6]=(s.f1 >> 20) & mask;
+-  buckets[7]=(s.f1 >> 34) & mask;
+-  buckets[8]=(s.f1 >> 48) & mask;
+-  buckets[9]=((s.f1>>62) | (s.f2 << 2)) & mask;
+-  buckets[10]=(s.f2 >> 12) & mask;
+-  buckets[11]=(s.f2 >> 26) & mask;
+-  buckets[12]=(s.f2 >> 40) & mask;
+-  buckets[13]=((s.f2 >> 54) | (s.f3 << 10)) & mask;
+-  buckets[14]=(s.f3 >> 4) & mask;
+-  buckets[15]=(s.f3 >> 18) & mask;
+-  buckets[16]=(s.f3 >> 32) & mask;
+-  buckets[17]=s.f3>>46;
+-
+-  for (int i = 0; i < 18; i++) {
+-    buckets[i] = buckets[i] + add;
+-    pos = shifted + buckets[i] - 1;
+-    neg = shifted + (buckets[i] ^ 0x80003FFF);
+-    add = buckets[i] >> 13;
+-    zeroAdd = buckets[i] >> 14;
+-    zero = (buckets[i] & 0x3FFF) == 0;
+-
+-    buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
+-    shifted = shifted + 0x2000;
+-    add = add - zeroAdd;
+-  }
++void modSplit14(uint32_t *buckets, I128 *scalar) {
++    Field256_t s;
++    uint64_t mask = 0x3FFFL;
++    uint32_t multiple, add = 0, shifted = 0, zeroAdd, pos, neg;
++    bool zero;
++
++    s.f0 = i64x2_extract_l(scalar[0]);
++    s.f1 = i64x2_extract_h(scalar[0]);
++    s.f2 = i64x2_extract_l(scalar[1]);
++    s.f3 = i64x2_extract_h(scalar[1]);
++
++    multiple = (s.f3 >> 32) * 0xDB65247AL >> 58;
++
++    // remove multiples of the curve order from the scalar
++    field256Sub(&s, &s, &scalarMultiples[multiple]);
++
++    scalar[0] = i64x2_make(s.f0, s.f1);
++    scalar[1] = i64x2_make(s.f2, s.f3);
++
++    buckets[0] = s.f0 & mask;
++    buckets[1] = (s.f0 >> 14) & mask;
++    buckets[2] = (s.f0 >> 28) & mask;
++    buckets[3] = (s.f0 >> 42) & mask;
++    buckets[4] = ((s.f0 >> 56) | (s.f1 << 8)) & mask;
++    buckets[5] = (s.f1 >> 6) & mask;
++    buckets[6] = (s.f1 >> 20) & mask;
++    buckets[7] = (s.f1 >> 34) & mask;
++    buckets[8] = (s.f1 >> 48) & mask;
++    buckets[9] = ((s.f1 >> 62) | (s.f2 << 2)) & mask;
++    buckets[10] = (s.f2 >> 12) & mask;
++    buckets[11] = (s.f2 >> 26) & mask;
++    buckets[12] = (s.f2 >> 40) & mask;
++    buckets[13] = ((s.f2 >> 54) | (s.f3 << 10)) & mask;
++    buckets[14] = (s.f3 >> 4) & mask;
++    buckets[15] = (s.f3 >> 18) & mask;
++    buckets[16] = (s.f3 >> 32) & mask;
++    buckets[17] = s.f3 >> 46;
++
++    for (int i = 0; i < 18; i++) {
++        buckets[i] = buckets[i] + add;
++        pos = shifted + buckets[i] - 1;
++        neg = shifted + (buckets[i] ^ 0x80003FFF);
++        add = buckets[i] >> 13;
++        zeroAdd = buckets[i] >> 14;
++        zero = (buckets[i] & 0x3FFF) == 0;
++
++        buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
++        shifted = shifted + 0x2000;
++        add = add - zeroAdd;
++    }
+ }
+ 
+-void split14(uint32_t* buckets, I128* scalar) {
+-  uint64_t l, h;
+-  uint64_t mask = 0x3FFFL;
+-  uint32_t add=0, shifted=0, zeroAdd, pos, neg;
+-  bool     zero;
+-
+-  l=i64x2_extract_l(scalar[0]);
+-  h=i64x2_extract_h(scalar[0]);
+-  buckets[0]=l & mask;
+-  buckets[1]=(l >> 14) & mask;
+-  buckets[2]=(l >> 28) & mask;
+-  buckets[3]=(l >> 42) & mask;
+-  buckets[4]=((l >> 56) | (h << 8)) & mask;
+-  buckets[5]=(h >> 6) & mask;
+-  buckets[6]=(h >> 20) & mask;
+-  buckets[7]=(h >> 34) & mask;
+-  buckets[8]=(h >> 48) & mask;
+-  buckets[9]=h>>62;
+-
+-  l=i64x2_extract_l(scalar[1]);
+-  h=i64x2_extract_h(scalar[1]);
+-  buckets[9]=(buckets[9] | (l << 2)) & mask;
+-  buckets[10]=(l >> 12) & mask;
+-  buckets[11]=(l >> 26) & mask;
+-  buckets[12]=(l >> 40) & mask;
+-  buckets[13]=((l >> 54) | (h << 10)) & mask;
+-  buckets[14]=(h >> 4) & mask;
+-  buckets[15]=(h >> 18) & mask;
+-  buckets[16]=(h >> 32) & mask;
+-  buckets[17]=h>>46;
+-
+-  for (int i = 0; i < 18; i++) {
+-    buckets[i] = buckets[i] + add;
+-    pos = shifted + buckets[i] - 1;
+-    neg = shifted + (buckets[i] ^ 0x80003FFF);
+-    add = buckets[i] >> 13;
+-    zeroAdd = buckets[i] >> 14;
+-    zero = (buckets[i] & 0x3FFF) == 0;
+-
+-    buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
+-    shifted = shifted + 0x2000;
+-    add = add - zeroAdd;
+-  }
++void split14(uint32_t *buckets, I128 *scalar) {
++    uint64_t l, h;
++    uint64_t mask = 0x3FFFL;
++    uint32_t add = 0, shifted = 0, zeroAdd, pos, neg;
++    bool zero;
++
++    l = i64x2_extract_l(scalar[0]);
++    h = i64x2_extract_h(scalar[0]);
++    buckets[0] = l & mask;
++    buckets[1] = (l >> 14) & mask;
++    buckets[2] = (l >> 28) & mask;
++    buckets[3] = (l >> 42) & mask;
++    buckets[4] = ((l >> 56) | (h << 8)) & mask;
++    buckets[5] = (h >> 6) & mask;
++    buckets[6] = (h >> 20) & mask;
++    buckets[7] = (h >> 34) & mask;
++    buckets[8] = (h >> 48) & mask;
++    buckets[9] = h >> 62;
++
++    l = i64x2_extract_l(scalar[1]);
++    h = i64x2_extract_h(scalar[1]);
++    buckets[9] = (buckets[9] | (l << 2)) & mask;
++    buckets[10] = (l >> 12) & mask;
++    buckets[11] = (l >> 26) & mask;
++    buckets[12] = (l >> 40) & mask;
++    buckets[13] = ((l >> 54) | (h << 10)) & mask;
++    buckets[14] = (h >> 4) & mask;
++    buckets[15] = (h >> 18) & mask;
++    buckets[16] = (h >> 32) & mask;
++    buckets[17] = h >> 46;
++
++    for (int i = 0; i < 18; i++) {
++        buckets[i] = buckets[i] + add;
++        pos = shifted + buckets[i] - 1;
++        neg = shifted + (buckets[i] ^ 0x80003FFF);
++        add = buckets[i] >> 13;
++        zeroAdd = buckets[i] >> 14;
++        zero = (buckets[i] & 0x3FFF) == 0;
++
++        buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
++        shifted = shifted + 0x2000;
++        add = add - zeroAdd;
++    }
+ }
+ 
+-void split16(uint32_t* buckets, I128* scalar) {
+-  uint64_t l, h;
+-  uint64_t mask = 0xFFFFL;
+-  uint32_t add=0, shifted=0, zeroAdd, pos, neg;
+-  bool     zero;
+-
+-  l=i64x2_extract_l(scalar[0]);
+-  h=i64x2_extract_h(scalar[0]);
+-  buckets[0] = l & mask;
+-  buckets[1] = (l >> 16) & mask;
+-  buckets[2] = (l >> 32) & mask;
+-  buckets[3] = l >> 48;
+-  buckets[4] = h & mask;
+-  buckets[5] = (h >> 16) & mask;
+-  buckets[6] = (h >> 32) & mask;
+-  buckets[7] = h >> 48;
+-
+-  l=i64x2_extract_l(scalar[1]);
+-  h=i64x2_extract_h(scalar[1]);
+-  buckets[8] = l & mask;
+-  buckets[9] = (l >> 16) & mask;
+-  buckets[10] = (l >> 32) & mask;
+-  buckets[11] = l >> 48;
+-  buckets[12] = h & mask;
+-  buckets[13] = (h >> 16) & mask;
+-  buckets[14] = (h >> 32) & mask;
+-  buckets[15] = h >> 48;
+-
+-  for (int i = 0; i < 16; i++) {
+-    buckets[i] = buckets[i] + add;
+-    pos = shifted + buckets[i] - 1;
+-    neg = shifted + (buckets[i] ^ 0x8000FFFF);
+-    add = buckets[i] >> 15;
+-    zeroAdd = buckets[i] >> 16;
+-    zero = (buckets[i] & 0xFFFF) == 0;
+-
+-    buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
+-    shifted = shifted + 0x8000;
+-    add = add - zeroAdd;
+-  }
++void split16(uint32_t *buckets, I128 *scalar) {
++    uint64_t l, h;
++    uint64_t mask = 0xFFFFL;
++    uint32_t add = 0, shifted = 0, zeroAdd, pos, neg;
++    bool zero;
++
++    l = i64x2_extract_l(scalar[0]);
++    h = i64x2_extract_h(scalar[0]);
++    buckets[0] = l & mask;
++    buckets[1] = (l >> 16) & mask;
++    buckets[2] = (l >> 32) & mask;
++    buckets[3] = l >> 48;
++    buckets[4] = h & mask;
++    buckets[5] = (h >> 16) & mask;
++    buckets[6] = (h >> 32) & mask;
++    buckets[7] = h >> 48;
++
++    l = i64x2_extract_l(scalar[1]);
++    h = i64x2_extract_h(scalar[1]);
++    buckets[8] = l & mask;
++    buckets[9] = (l >> 16) & mask;
++    buckets[10] = (l >> 32) & mask;
++    buckets[11] = l >> 48;
++    buckets[12] = h & mask;
++    buckets[13] = (h >> 16) & mask;
++    buckets[14] = (h >> 32) & mask;
++    buckets[15] = h >> 48;
++
++    for (int i = 0; i < 16; i++) {
++        buckets[i] = buckets[i] + add;
++        pos = shifted + buckets[i] - 1;
++        neg = shifted + (buckets[i] ^ 0x8000FFFF);
++        add = buckets[i] >> 15;
++        zeroAdd = buckets[i] >> 16;
++        zero = (buckets[i] & 0xFFFF) == 0;
++
++        buckets[i] = zero ? 0xFFFFFFFF : (add != 0) ? neg : pos;
++        shifted = shifted + 0x8000;
++        add = add - zeroAdd;
++    }
+ }
+-
+diff --git a/yrrid/Types.h b/yrrid/Types.h
+old mode 100644
+new mode 100755
+index a169b02..7a19701
+--- a/yrrid/Types.h
++++ b/yrrid/Types.h
+@@ -8,48 +8,54 @@ Author(s):  Niall Emmart
+ 
+ ***/
+ 
+-typedef struct {
+-  uint64_t f0, f1, f2, f3, f4;
+-} Field_t __attribute__ ((aligned (16)));
++#ifdef _MSC_VER
++#define ALIGN_STRUCT(x) __declspec(align(x)) struct
++#define ALIGN_TYPE(x, T) __declspec(align(x)) T
++#else
++#define ALIGN(x) __attribute__((aligned(x)))
++#define ALIGN_STRUCT(x) struct __attribute__((aligned(x)))
++#define ALIGN_TYPE(x, T) T __attribute__((aligned(x)))
++#endif
+ 
+-typedef struct {
+-  uint64_t f0, f1, f2, f3;
+-} Field256_t __attribute__ ((aligned (16)));
++typedef ALIGN_STRUCT(16) { uint64_t f0, f1, f2, f3, f4; }
++Field_t;
+ 
+-typedef struct {
+-  I128 v[5];
+-} FieldPair_t __attribute ((aligned (16)));
++typedef ALIGN_STRUCT(16) { uint64_t f0, f1, f2, f3; }
++Field256_t;
++
++typedef ALIGN_STRUCT(16) { I128 v[5]; }
++FieldPair_t;
+ 
+ typedef struct {
+-  I128 v[2];
++    I128 v[2];
+ } PackedField_t;
+ 
+ typedef struct {
+-  I128 v[4];
++    I128 v[4];
+ } PackedPointXY_t;
+ 
+ typedef struct {
+-  I128 v[7];
++    I128 v[7];
+ } PackedPointXYT;
+ 
+ typedef struct {
+-  FieldPair_t x;
+-  FieldPair_t y;
+-  FieldPair_t t;
++    FieldPair_t x;
++    FieldPair_t y;
++    FieldPair_t t;
+ } PointPairXYT_t;
+ 
+ typedef struct {
+-  FieldPair_t x;
+-  FieldPair_t y;
+-  FieldPair_t t;
+-  FieldPair_t z;
++    FieldPair_t x;
++    FieldPair_t y;
++    FieldPair_t t;
++    FieldPair_t z;
+ } PointPairXYTZ_t;
+ 
+ typedef struct {
+-  uint32_t          lock;
+-  uint32_t          padding;
+-  volatile uint32_t workerCount;
+-  volatile uint32_t checkedIn;
++    uint32_t lock;
++    uint32_t padding;
++    volatile uint32_t workerCount;
++    volatile uint32_t checkedIn;
+ } Barrier_t;
+ 
+ /*
+@@ -77,7 +83,8 @@ typedef struct {
+   uint32_t bucketIndex;
+ } BatchRetry_t __attribute__ ((aligned (8)));
+ 
+-#if defined(BATCH_COUNT) && defined(BATCH_POINT_COUNT) && defined(BATCH_RETRY_COUNT) && defined(BATCH_UNLOCK_COUNT)
++#if defined(BATCH_COUNT) && defined(BATCH_POINT_COUNT) && defined(BATCH_RETRY_COUNT) &&
++defined(BATCH_UNLOCK_COUNT)
+ 
+ typedef struct {
+   BatchBucket_t buckets[BATCH_COUNT];
+@@ -88,4 +95,3 @@ typedef struct {
+ 
+ #endif
+ */
+-

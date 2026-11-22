@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "default",
+      "binaryDir": "${sourceDir}/build",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "YES",
+        "CMAKE_CUDA_ARCHITECTURES": "86"
+      }
+    },
+    {
+      "name": "debug",
+      "inherits": "default"
+    },
+    {
+      "name": "release",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "cilkscale",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build_cilkscale",
+      "cacheVariables": {
+        "BUILD_WITH_CILKSCALE": "ON",
+        "BUILD_WITH_CUDA": "OFF"
+      }
+    },
+    {
+      "name": "cilksan",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build_cilksan",
+      "cacheVariables": {
+        "BUILD_WITH_CILKSAN": "ON",
+        "BUILD_WITH_CUDA": "OFF"
+      }
+    }
+  ]
+}

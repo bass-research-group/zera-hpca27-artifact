@@ -1,0 +1,22 @@
+CompileFlags:
+  Remove:
+    - -rdc=true
+    - -ccbin=*
+    - -forward-unknown-to-host-compiler
+    - --generate-code=*
+    - -gencode
+    - -fopencilk
+    - -fcilktool=*
+    - -Xcompiler=*
+    - -expt-relaxed-constexpr
+  Add:
+    - --cuda-gpu-arch=sm_86
+    - -DCLANGD
+---
+If:
+  PathMatch: .*\.hpp
+CompileFlags:
+  Add:
+    - -x
+    - c++
+    - -std=c++20
