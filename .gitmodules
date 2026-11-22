@@ -1,0 +1,21 @@
+[submodule "baselines/cuZK"]
+	path = baselines/cuZK
+	url = https://github.com/bass-research-group/cuZK.git
+[submodule "baselines/bellperson"]
+	path = baselines/bellperson
+	url = https://github.com/filecoin-project/bellperson.git
+[submodule "baselines/icicle"]
+	path = baselines/icicle
+	url = https://github.com/ingonyama-zk/icicle.git
+[submodule "baselines/sppark"]
+	path = baselines/sppark
+	url = https://github.com/bass-research-group/sppark.git
+[submodule "baselines/zeknox"]
+	path = baselines/zeknox
+	url = https://github.com/bass-research-group/zeknox.git
+[submodule "baselines/yrrid-msm-gpu"]
+	path = baselines/yrrid-msm-gpu
+	url = https://github.com/yrrid/submission-msm-gpu.git
+[submodule "baselines/yrrid-wasm-twisted-edwards"]
+	path = baselines/yrrid-wasm-twisted-edwards
+	url = https://github.com/yrrid/submission-wasm-twisted-edwards.git

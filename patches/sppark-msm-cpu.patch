@@ -1,0 +1,627 @@
+diff --git a/util/thread_pool_t.hpp b/util/thread_pool_t.hpp
+index ff394a6..0b90b6a 100644
+--- a/util/thread_pool_t.hpp
++++ b/util/thread_pool_t.hpp
+@@ -135,7 +135,12 @@ public:
+ 
+     virtual ~thread_pool_t()
+     {
+-        done = true;
++        {
++            // Synchronize with execute()'s predicate check and transition to
++            // waiting, so shutdown cannot notify just before a worker waits.
++            std::lock_guard<std::mutex> lock(mtx);
++            done = true;
++        }
+         cvar.notify_all();
+         for (auto& tid : threads)
+             tid.join();
+diff --git a/poc/msm-cpu/.gitignore b/poc/msm-cpu/.gitignore
+new file mode 100644
+index 0000000..9da4a88
+--- /dev/null
++++ b/poc/msm-cpu/.gitignore
+@@ -0,0 +1 @@
++!Cargo.lock
+diff --git a/poc/msm-cpu/Cargo.toml b/poc/msm-cpu/Cargo.toml
+new file mode 100644
+index 0000000..c56ef8f
+--- /dev/null
++++ b/poc/msm-cpu/Cargo.toml
+@@ -0,0 +1,22 @@
++[package]
++name = "msm-cpu"
++version = "0.1.0"
++edition = "2021"
++publish = false
++
++[dependencies]
++ark-bls12-381 = "=0.5.0"
++ark-bls12-377 = "=0.5.0"
++ark-ec = { version = "=0.5.0", features = ["parallel"] }
++ark-ff = { version = "=0.5.0", features = ["parallel", "asm"] }
++ark-std = "=0.5.0"
++blst = "=0.3.17"
++rand_chacha = "0.3"
++rand_core = "0.6"
++rayon = "1"
++
++[build-dependencies]
++cc = "1"
++
++[profile.release]
++debug = 1
+diff --git a/poc/msm-cpu/README.md b/poc/msm-cpu/README.md
+new file mode 100644
+index 0000000..897ed74
+--- /dev/null
++++ b/poc/msm-cpu/README.md
+@@ -0,0 +1,143 @@
++# CPU MSM benchmark
++
++Benchmarks this checkout's CPU `msm/pippenger.hpp` on BLS12-381 G1 and
++BLS12-377 G1, using Sppark's existing XYZZ buckets, Jacobian result accumulation,
++and blst-backed host fields. The CUDA PoC is not built. G2 is not included.
++
++The only production library change is a shutdown synchronization fix in
++`util/thread_pool_t.hpp`, described below.
++
++## Run
++
++From the repository root, on the measured x86-64 Linux host:
++
++```sh
++cargo +1.93.1 build --release --locked --manifest-path poc/msm-cpu/Cargo.toml
++MSM_BENCH_THREADS=20 poc/msm-cpu/target/release/msm-cpu \
++  > poc/msm-cpu/results/cpu-20threads.csv \
++  2> poc/msm-cpu/results/cpu-20threads.log
++```
++
++Dependencies are locked in the local `Cargo.lock`. The C++ bridge is compiled
++with `-O3`, C++17, and `-fno-strict-aliasing`; ADX is enabled when detected on the
++build host, consistently with the original PoC. This is a host-specific build.
++Arkworks 0.5.0 supplies deterministic input generation and independent checks;
++it is not the timed MSM implementation. The assembly dependency is blst 0.3.17.
++
++Environment variables:
++
++| Variable | Default | Meaning |
++| --- | --- | --- |
++| `MSM_BENCH_CURVE` | `all` | `all`, `381`, or `377` |
++| `MSM_BENCH_MIN_LOG_N` | `18` | Minimum log2 size |
++| `MSM_BENCH_MAX_LOG_N` | `21` | Maximum log2 size (at most 24) |
++| `MSM_BENCH_WARMUPS` | `3` | Untimed warmups per case |
++| `MSM_BENCH_SAMPLES` | `10` | Measured calls per case |
++| `MSM_BENCH_THREADS` | Available CPU count | Sppark worker count |
++
++For a quick check, set both log sizes to 10 and warmups/samples to 1. Every
++invocation also validates small MSMs on both the single-thread and configured
++multi-thread paths, at sizes 1, 2, 3, 31, 32, 33, 1023, 1024, and 1057. Fixtures
++include identities, inverses, repeated points, zero/one scalars, and scalars
++equal to the subgroup order minus one. These are checked against naive Arkworks
++scalar multiplication and summation. All-zero, all-one, and all-minus-one
++scalars on repeated bases are checked separately.
++
++## Measurement method
++
++The reference is `../bellperson/bellperson/examples/msm_bench.rs` relative to
++the containing workspace (the supplied `examples/msm` path did not exist).
++Its default G1 workload, 3 warmups, 10 samples, percentile interpolation, and
++population standard deviation are retained. The GPU dispatch is replaced by a
++direct CPU call.
++
++* Generate independent uniform subgroup scalars `b_i` and MSM scalars `s_i`
++  with ChaCha20, using seeds `[0x42; 32]` and `[0x43; 32]` respectively.
++* Generate affine bases `P_i = b_i G` using untimed Arkworks batch fixed-base
++  multiplication. Prefixes are stable across maximum sizes.
++* Import canonical coordinates into C++, convert base-field coordinates to
++  Montgomery form, and construct a persistent worker pool before timing.
++  Scalars remain canonical 32-byte little-endian integers (`mont = false`).
++* Time only `mult_pippenger`: include its per-call bucket/grid allocation,
++  bucket initialization, scheduling, and group arithmetic. Exclude generation,
++  import, pool construction, verification, and affine output normalization.
++* Independently compute `(sum_i b_i s_i) G` in Arkworks for every requested
++  size. Compare every warmup and measured result to this expected point outside
++  the timer. The timed implementation only receives bases and MSM scalars,
++  never the base-generation scalars.
++
++Summary CSV includes min, p05, median, mean, p95, p99, max, population standard
++deviation, and median terms/second. Individual samples are in the `.log` file.
++The p95/p99 values are descriptive interpolations of ten samples, not estimates
++of reliable tail latency. Curves run sequentially on the same host; frequency
++scaling and OS scheduling remain enabled. These are 20-worker CPU results,
++not single-core latency or a claim about intrinsic curve speed.
++
++## Focused library review
++
++Reviewed the CPU Pippenger path, host field types, point representations, and
++existing MSM PoC/benchmark. This is not an exhaustive security audit.
++
++1. **Thread-pool shutdown can miss a wakeup — fixed.** In the original
++   `util/thread_pool_t.hpp:136-142`, the destructor set `done` and notified
++   waiters without taking `mtx`. A worker can check `done == false`, then miss
++   the notification before entering `cvar.wait(lock)`. The destructor waits
++   indefinitely in `join`. The second benchmark invocation stalled in its
++   small-check phase with all remaining threads waiting on futexes; attaching
++   a debugger was unavailable on this host, so that stall's exact stack could
++   not be confirmed. The source-level race is fixed by changing `done` while
++   holding `mtx` before notification. A stress check completed 1000 pool
++   shutdowns and drained 10000 queued jobs. The same stress check also passed
++   on the old version once; it is a probabilistic regression check, not a
++   deterministic reproducer.
++2. **Empty CPU MSM is unchecked** (`msm/pippenger.hpp:245-269`, with reads in
++   `tile` at lines 91-109). Only `npoints == 1` is special-cased. For zero points,
++   execution still enters `tile`, which reads scalar and point elements and
++   decrements the zero count. The vector/slice overloads can reach this with
++   empty inputs. An early identity return is needed for a safe empty MSM API.
++   The new benchmark rejects zero sizes before calling this function.
++3. **Three-point data generation panics** (`poc/msm-cuda/src/util.rs:24-25`).
++   `len > 2` permits `len == 3`, but the helper writes `points[3]`. The condition
++   should require at least four elements or use an in-bounds index.
++4. **Existing large-input fixtures repeat a small point set**
++   (`poc/msm-cuda/src/util.rs:14,31-32`). They generate at most 2048 random bases
++   and clone them to reach the requested size. That is useful for quick tests,
++   but differs from the reference benchmark's independently sampled bases.
++   This benchmark generates the full requested dataset.
++5. **No existing CPU benchmark executable.** The library's
++   CPU MSM template and 377/381 host arithmetic are reusable, but the supplied
++   MSM benchmark calls the CUDA API. A separate CPU-only executable avoids
++   GPU detection/build dependencies.
++
++The empty-input and three-point edge cases were identified by source inspection
++and are not patched here. Neither is exercised by the requested nonempty sizes.
++
++Run the thread-pool regression check from the repository root:
++
++```sh
++g++ -O2 -std=c++17 -pthread -I. poc/msm-cpu/tests/thread_pool_shutdown.cpp \
++  -o /tmp/sppark-pool-shutdown-test
++timeout 60s /tmp/sppark-pool-shutdown-test
++```
++
++## Recorded results
++
++Historical results from before this cleanup are preserved unmodified under
++`results/archive/`, including logs and the original source/binary hashes.
++Those runs also included a third curve variant that has since been removed;
++they are not measurements of the current two-curve executable.
++
++The two supported curves' historical medians after the shutdown fix, on an
++Intel Core Ultra 7 265F with 20 workers, 3 warmups and 10 samples, in ms:
++
++| n | BLS12-381 G1 | BLS12-377 G1 |
++| --- | ---: | ---: |
++| 2^18 | 133.667 | 170.116 |
++| 2^19 | 294.063 | 358.115 |
++| 2^20 | 589.256 | 723.513 |
++| 2^21 | 1306.884 | 1447.548 |
++
++Every warmup and sample passed independent correctness checks. BLS12-381 at
++2^21 ranged from roughly 1.13 s to 1.39 s during sampling; its median does not
++represent a stable timing regime. The reason for this variation was not
++established. See `results/archive/cpu-20threads-fixed.csv` for full statistics.
+diff --git a/poc/msm-cpu/build.rs b/poc/msm-cpu/build.rs
+new file mode 100644
+index 0000000..6288f02
+--- /dev/null
++++ b/poc/msm-cpu/build.rs
+@@ -0,0 +1,21 @@
++fn main() {
++    let mut build = cc::Build::new();
++    build
++        .cpp(true)
++        .std("c++17")
++        .opt_level(3)
++        .include("../..")
++        .include(std::env::var("DEP_BLST_C_SRC").unwrap())
++        .flag_if_supported("-fno-strict-aliasing")
++        .file("src/bridge.cpp");
++    if std::env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86_64"
++        && std::is_x86_feature_detected!("adx")
++    {
++        build.define("__ADX__", None);
++    }
++    build.compile("sppark_cpu_bench");
++    println!("cargo:rerun-if-changed=src/bridge.cpp");
++    for path in ["../../msm", "../../ec", "../../ff", "../../util"] {
++        println!("cargo:rerun-if-changed={path}");
++    }
++}
+diff --git a/poc/msm-cpu/src/bridge.cpp b/poc/msm-cpu/src/bridge.cpp
+new file mode 100644
+index 0000000..87c0b45
+--- /dev/null
++++ b/poc/msm-cpu/src/bridge.cpp
+@@ -0,0 +1,78 @@
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <stdexcept>
++#include <ff/bls12-381.hpp>
++#include <ff/bls12-377.hpp>
++#include <ec/jacobian_t.hpp>
++#include <ec/xyzz_t.hpp>
++#include <msm/pippenger.hpp>
++
++// FFI uses canonical integers, never Arkworks' internal field/point layout.
++struct raw_point { uint64_t x[6], y[6], infinity; };
++template<class F> F import_field(const uint64_t* p) {
++    vec384 limbs;
++    static_assert(sizeof(limbs) == 48, "384-bit field required");
++    std::memcpy(limbs, p, sizeof(limbs));
++    F out(limbs); out.to(); return out;
++}
++template<size_t Bits> struct scalar_bytes {
++    using pow_t = unsigned char[32];
++    static constexpr size_t nbits = Bits;
++    pow_t bytes;
++    void to_scalar(pow_t& out) const { std::memcpy(out, bytes, 32); }
++};
++struct context_base {
++    virtual ~context_base() = default;
++    virtual bool run(size_t, const raw_point&, double&) = 0;
++};
++template<class F, size_t Bits> struct context : context_base {
++    using bucket_type = xyzz_t<F>;
++    using point_type = jacobian_t<F>;
++    using affine_type = typename bucket_type::affine_t;
++    using scalar_type = scalar_bytes<Bits>;
++    std::vector<affine_type> points;
++    std::vector<scalar_type> scalars;
++    thread_pool_t pool;
++
++    static affine_type import_point(const raw_point& p) {
++        if (p.infinity) return affine_type{F(0), F(0)};
++        return affine_type{import_field<F>(p.x), import_field<F>(p.y)};
++    }
++    context(const raw_point* p, const unsigned char* s, size_t n,
++            unsigned threads) : points(n), scalars(n), pool(threads) {
++        for (size_t i = 0; i < n; ++i) {
++            points[i] = import_point(p[i]);
++            std::memcpy(scalars[i].bytes, s + 32*i, 32);
++        }
++    }
++    bool run(size_t n, const raw_point& expected, double& milliseconds) override {
++        if (n == 0 || n > points.size()) throw std::invalid_argument("invalid MSM size");
++        point_type result;
++        const auto start = std::chrono::steady_clock::now();
++        mult_pippenger<bucket_type>(result, points.data(), n, scalars.data(), false, &pool);
++        milliseconds = std::chrono::duration<double, std::milli>(
++            std::chrono::steady_clock::now() - start).count();
++        // Verify outside the timed section; no affine normalization in timing.
++        return expected.infinity ? result.is_inf() : result == import_point(expected);
++    }
++};
++extern "C" void* cpu_msm_create(unsigned curve, const raw_point* p,
++    const unsigned char* s, size_t n, unsigned threads) noexcept {
++    try {
++        if (!p || !s || !n || !threads) return nullptr;
++        switch (curve) {
++        case 0: return new context<bls12_381::fp_t, 255>(p,s,n,threads);
++        case 1: return new context<bls12_377::fp_t, 253>(p,s,n,threads);
++        default: return nullptr;
++        }
++    } catch (...) { return nullptr; }
++}
++extern "C" int cpu_msm_run(void* ctx, size_t n, const raw_point* expected,
++                            double* ms) noexcept {
++    try { return static_cast<context_base*>(ctx)->run(n, *expected, *ms) ? 1 : 0; }
++    catch (...) { return -1; }
++}
++extern "C" void cpu_msm_destroy(void* ctx) noexcept {
++    delete static_cast<context_base*>(ctx);
++}
+diff --git a/poc/msm-cpu/src/main.rs b/poc/msm-cpu/src/main.rs
+new file mode 100644
+index 0000000..7c69f0c
+--- /dev/null
++++ b/poc/msm-cpu/src/main.rs
+@@ -0,0 +1,285 @@
++use ark_ec::{scalar_mul::ScalarMul, AffineRepr, CurveGroup};
++use ark_ff::{BigInteger, PrimeField};
++use ark_std::UniformRand;
++use rand_chacha::ChaCha20Rng;
++use rand_core::SeedableRng;
++use rayon::prelude::*;
++use std::{env, ffi::c_void, hint::black_box, ptr::NonNull};
++
++#[cfg(not(target_endian = "little"))]
++compile_error!("sppark CPU scalar reader requires little endian");
++
++#[repr(C)]
++#[derive(Clone, Copy, Default)]
++struct RawPoint {
++    x: [u64; 6],
++    y: [u64; 6],
++    infinity: u64,
++}
++
++extern "C" {
++    fn cpu_msm_create(
++        curve: u32,
++        points: *const RawPoint,
++        scalars: *const u8,
++        n: usize,
++        threads: u32,
++    ) -> *mut c_void;
++    fn cpu_msm_run(ctx: *mut c_void, n: usize, expected: *const RawPoint, ms: *mut f64) -> i32;
++    fn cpu_msm_destroy(ctx: *mut c_void);
++}
++
++fn limbs<F: PrimeField>(f: F) -> [u64; 6] {
++    let bigint = f.into_bigint();
++    let mut out = [0; 6];
++    let src = bigint.as_ref();
++    assert_eq!(src.len(), 6);
++    out.copy_from_slice(src);
++    out
++}
++
++fn raw<G: AffineRepr>(p: G) -> RawPoint
++where
++    G::BaseField: PrimeField,
++{
++    if p.is_zero() {
++        return RawPoint {
++            infinity: 1,
++            ..RawPoint::default()
++        };
++    }
++    let (x, y) = p.xy().unwrap();
++    RawPoint {
++        x: limbs(x),
++        y: limbs(y),
++        infinity: 0,
++    }
++}
++
++struct Context(NonNull<c_void>);
++impl Context {
++    fn new<G: AffineRepr>(curve: u32, bases: &[G], scalars: &[G::ScalarField], threads: u32) -> Self
++    where
++        G::BaseField: PrimeField,
++    {
++        assert_eq!(bases.len(), scalars.len());
++        let points: Vec<_> = bases.par_iter().map(|p| raw(*p)).collect();
++        let scalars: Vec<[u8; 32]> = scalars
++            .par_iter()
++            .map(|s| {
++                s.into_bigint()
++                    .to_bytes_le()
++                    .try_into()
++                    .expect("256-bit scalar container")
++            })
++            .collect();
++        // C++ copies these canonical buffers before returning. No Arkworks layout crosses FFI.
++        let ptr = unsafe {
++            cpu_msm_create(
++                curve,
++                points.as_ptr(),
++                scalars.as_ptr().cast(),
++                points.len(),
++                threads,
++            )
++        };
++        Self(NonNull::new(ptr).expect("CPU context allocation failed"))
++    }
++    fn run<G: AffineRepr>(&mut self, n: usize, expected: G) -> f64
++    where
++        G::BaseField: PrimeField,
++    {
++        let mut ms = 0.0;
++        let expected = raw(expected);
++        // Context owns the input buffers and pool. Outputs are valid for this call.
++        let status = unsafe { cpu_msm_run(self.0.as_ptr(), n, &expected, &mut ms) };
++        assert_eq!(
++            status, 1,
++            "MSM failed or incorrect at n={n} (status={status})"
++        );
++        black_box(ms)
++    }
++}
++impl Drop for Context {
++    fn drop(&mut self) {
++        unsafe { cpu_msm_destroy(self.0.as_ptr()) };
++    }
++}
++
++fn percentile(sorted: &[f64], p: f64) -> f64 {
++    let rank = p * (sorted.len() - 1) as f64;
++    let lo = rank.floor() as usize;
++    let hi = rank.ceil() as usize;
++    sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo as f64)
++}
++
++fn statistics(name: &str, log_n: u32, threads: u32, samples: &[f64]) {
++    let mut sorted = samples.to_vec();
++    sorted.sort_by(f64::total_cmp);
++    let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
++    let stddev =
++        (sorted.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / sorted.len() as f64).sqrt();
++    let median = percentile(&sorted, 0.5);
++    println!("{name},{log_n},{},{threads},{},{:.3},{:.3},{median:.3},{mean:.3},{:.3},{:.3},{:.3},{stddev:.3},{:.0}",
++        1usize << log_n, sorted.len(), sorted[0], percentile(&sorted, 0.05),
++        percentile(&sorted, 0.95), percentile(&sorted, 0.99), sorted.last().unwrap(),
++        (1usize << log_n) as f64 * 1000.0 / median);
++}
++
++// Exercise both scheduler paths, identities, cancellations and full-width scalars.
++// Compare small MSMs against an independent naive Arkworks sum.
++fn check<G>(curve: u32, threads: u32)
++where
++    G: CurveGroup + ScalarMul<MulBase = <G as CurveGroup>::Affine>,
++    G::BaseField: PrimeField,
++{
++    let mut rng = ChaCha20Rng::from_seed([0x71; 32]);
++    let mut bases = Vec::new();
++    let mut scalars = Vec::new();
++    for i in 0..1057 {
++        let p = match i % 7 {
++            0 => G::zero(),
++            1 => G::generator(),
++            2 => -G::generator(),
++            _ => G::generator() * G::ScalarField::rand(&mut rng),
++        };
++        bases.push(p.into_affine());
++        scalars.push(match i % 5 {
++            0 => G::ScalarField::from(0u64),
++            1 => G::ScalarField::from(1u64),
++            2 => -G::ScalarField::from(1u64),
++            _ => G::ScalarField::rand(&mut rng),
++        });
++    }
++    for workers in [1, threads] {
++        let mut ctx = Context::new(curve, &bases, &scalars, workers);
++        for n in [1, 2, 3, 31, 32, 33, 1023, 1024, 1057] {
++            let expected: G = bases[..n].iter().zip(&scalars).map(|(p, s)| *p * s).sum();
++            ctx.run(n, expected.into_affine());
++        }
++        let repeated = vec![G::generator().into_affine(); 1057];
++        for scalar in [
++            G::ScalarField::from(0u64),
++            G::ScalarField::from(1u64),
++            -G::ScalarField::from(1u64),
++        ] {
++            let s = vec![scalar; repeated.len()];
++            let mut ctx = Context::new(curve, &repeated, &s, workers);
++            ctx.run(
++                repeated.len(),
++                (G::generator() * (scalar * G::ScalarField::from(1057u64))).into_affine(),
++            );
++        }
++    }
++}
++
++struct Config {
++    min: u32,
++    max: u32,
++    warmups: usize,
++    samples: usize,
++    threads: u32,
++}
++fn benchmark<G>(name: &str, curve: u32, cfg: &Config)
++where
++    G: CurveGroup + ScalarMul<MulBase = <G as CurveGroup>::Affine>,
++    G::BaseField: PrimeField,
++{
++    eprintln!(
++        "{name}: checking single-thread and {}-thread paths...",
++        cfg.threads
++    );
++    check::<G>(curve, cfg.threads);
++    let max_n = 1usize << cfg.max;
++    eprintln!("{name}: generating {max_n} distinct random subgroup bases (untimed)...");
++    // Separate streams ensure prefixes are stable when the maximum size changes.
++    let mut base_rng = ChaCha20Rng::from_seed([0x42; 32]);
++    let mut scalar_rng = ChaCha20Rng::from_seed([0x43; 32]);
++    let base_scalars: Vec<_> = (0..max_n)
++        .map(|_| G::ScalarField::rand(&mut base_rng))
++        .collect();
++    let scalars: Vec<_> = (0..max_n)
++        .map(|_| G::ScalarField::rand(&mut scalar_rng))
++        .collect();
++    let bases = G::generator().batch_mul(&base_scalars);
++    let mut ctx = Context::new(curve, &bases, &scalars, cfg.threads);
++    drop(bases);
++    for log_n in cfg.min..=cfg.max {
++        let n = 1usize << log_n;
++        // Since P_i = b_i G, sum(s_i P_i) = (sum(s_i b_i)) G. This checks every
++        // term using independent Rust field/group arithmetic, outside the timer.
++        let dot: G::ScalarField = base_scalars[..n]
++            .par_iter()
++            .zip(&scalars[..n])
++            .map(|(b, s)| *b * s)
++            .sum();
++        let expected = (G::generator() * dot).into_affine();
++        eprintln!(
++            "{name} n=2^{log_n}: {} warmups, {} samples...",
++            cfg.warmups, cfg.samples
++        );
++        for _ in 0..cfg.warmups {
++            ctx.run(n, expected);
++        }
++        let samples: Vec<_> = (0..cfg.samples)
++            .map(|i| {
++                let ms = ctx.run(n, expected);
++                eprintln!("sample,{name},{log_n},{i},{ms:.6}");
++                ms
++            })
++            .collect();
++        statistics(name, log_n, cfg.threads, &samples);
++    }
++}
++
++fn value<T: std::str::FromStr>(name: &str, default: T) -> T
++where
++    T::Err: std::fmt::Debug,
++{
++    match env::var(name) {
++        Ok(s) => s.parse().unwrap_or_else(|_| panic!("invalid {name}: {s}")),
++        Err(env::VarError::NotPresent) => default,
++        Err(e) => panic!("invalid {name}: {e}"),
++    }
++}
++
++fn main() {
++    // Ensure blst's assembly library is linked even though it is consumed by C++.
++    let _ = blst::blst_p1::default();
++    let cfg = Config {
++        min: value("MSM_BENCH_MIN_LOG_N", 18),
++        max: value("MSM_BENCH_MAX_LOG_N", 21),
++        warmups: value("MSM_BENCH_WARMUPS", 3),
++        samples: value("MSM_BENCH_SAMPLES", 10),
++        threads: value(
++            "MSM_BENCH_THREADS",
++            std::thread::available_parallelism().unwrap().get() as u32,
++        ),
++    };
++    assert!(
++        cfg.min <= cfg.max && cfg.max <= 24,
++        "log range must be within 0..=24"
++    );
++    assert!(
++        cfg.warmups > 0 && cfg.samples > 0 && cfg.threads > 0,
++        "counts must be positive"
++    );
++    let curve = env::var("MSM_BENCH_CURVE").unwrap_or_else(|_| "all".into());
++    assert!(
++        ["all", "381", "377"].contains(&curve.as_str()),
++        "MSM_BENCH_CURVE must be all, 381, or 377"
++    );
++    rayon::ThreadPoolBuilder::new()
++        .num_threads(cfg.threads as usize)
++        .build_global()
++        .unwrap();
++    eprintln!("CPU only; threads={}; log_n={}..={}; warmups={}; samples={}; seeds=42/43 repeated 32 bytes",
++        cfg.threads, cfg.min, cfg.max, cfg.warmups, cfg.samples);
++    println!("curve,log_n,n,threads,samples,min_ms,p05_ms,median_ms,mean_ms,p95_ms,p99_ms,max_ms,stddev_ms,terms_per_second");
++    if curve == "all" || curve == "381" {
++        benchmark::<ark_bls12_381::G1Projective>("bls12-381-g1", 0, &cfg);
++    }
++    if curve == "all" || curve == "377" {
++        benchmark::<ark_bls12_377::G1Projective>("bls12-377-g1", 1, &cfg);
++    }
++}
+diff --git a/poc/msm-cpu/tests/thread_pool_shutdown.cpp b/poc/msm-cpu/tests/thread_pool_shutdown.cpp
+new file mode 100644
+index 0000000..8d1b947
+--- /dev/null
++++ b/poc/msm-cpu/tests/thread_pool_shutdown.cpp
+@@ -0,0 +1,17 @@
++// Run under a timeout: a missed shutdown notification hangs the destructor.
++#include <util/thread_pool_t.hpp>
++#include <atomic>
++#include <iostream>
++
++int main() {
++    std::atomic<unsigned> completed{0};
++    for (unsigned i = 0; i < 1000; ++i) {
++        thread_pool_t pool(20);
++        // Alternate immediate idle shutdown and shutdown with queued work.
++        if (i & 1)
++            for (unsigned j = 0; j < 20; ++j)
++                pool.spawn([&] { ++completed; });
++    }
++    if (completed != 10000) return 1;
++    std::cout << "1000 pool shutdowns completed; 10000 queued jobs drained\n";
++}

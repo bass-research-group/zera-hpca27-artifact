@@ -1,0 +1,33 @@
+cuZK original GPU G1 MSM benchmark, 2026-10-09
+Source commit: 88e3295cada379abe06240df23ec6c9fc0f648b2
+GPU: NVIDIA GeForce RTX 5080, 16 GiB, one GPU
+Driver: 580.82.07; CUDA compiler: 12.9.86; target: sm_120
+CPU: Intel Core Ultra 7 265F, 20 logical CPUs
+
+BLS12-377: original test/BLS377/msm/msm.cu and arithmetic unchanged.
+Build compatibility: pin blst 0.3.10, rand 0.8, rand_chacha 0.3;
+make CUDA architecture configurable (default sm_120); track MSM source rebuilds.
+Cargo.lock records resolved dependencies.
+
+Harness: test/BLS377/examples/msm_bench.rs
+Reproduce from repository root: bash test/BLS377/run_msm_bench.sh
+Each size runs in a fresh process because the upstream context has no destructor.
+Deterministic ChaCha20 seed [0x42;32], independent random subgroup bases and
+canonical full-width random scalars. Each size generates its own inputs.
+3 warmups, 10 samples; every output compared with an untimed Arkworks CPU MSM.
+Host wall-clock timings surround the synchronous multi_scalar_mult call:
+scalar upload, GPU MSM, result download and CPU final accumulation included.
+Context allocation and initial base upload excluded, as in upstream cuZK's bench.
+This differs from bellperson's per-call base transfer, so timing boundaries are
+not identical. Input generation, CPU reference and equality checks are untimed.
+CSV percentiles use linear interpolation; standard deviation is population.
+Per-sample timings and validation outcomes are in the corresponding .log files.
+
+BLS12-381: not benchmarked on this GPU. The original test/MSMtestbls.cu
+requires legacy device-side cudaDeviceSynchronize, removed for sm_90+.
+The installed CUDA cuda_device_runtime_api.h explicitly documents that code
+using it fails to load on sm_90+ GPUs. RTX 5080 is sm_120.
+The original test also requests a 20 GiB device arena, exceeding this GPU's
+16 GiB, and the initial build stopped at a missing gmp.h header.
+User requested original implementations only; no algorithm port attempted.
+No BLS12-381 timings are inferred or substituted.

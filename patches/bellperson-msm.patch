@@ -1,0 +1,289 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 89108f0..8cbd0ad 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -78,6 +78,11 @@ name = "groth16_aggregation"
+ path = "tests/groth16_aggregation.rs"
+ required-features = ["groth16"]
+ 
++[[example]]
++name = "msm-bench"
++path = "examples/msm_bench.rs"
++required-features = ["cuda"]
++
+ [badges]
+ maintenance = { status = "actively-developed" }
+ 
+diff --git a/examples/msm_bench.rs b/examples/msm_bench.rs
+new file mode 100644
+index 0000000..7c096d9
+--- /dev/null
++++ b/examples/msm_bench.rs
+@@ -0,0 +1,267 @@
++use std::env;
++use std::hint::black_box;
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++
++use bellperson::gpu::{GpuError, GpuName, LockedMultiexpKernel};
++use blstrs::{G1Affine, G1Projective, G2Affine, G2Projective, Scalar};
++use ec_gpu_gen::multiexp_cpu::{FullDensity, multiexp_cpu};
++use ec_gpu_gen::threadpool::Worker;
++use ff::{Field, PrimeField};
++use group::{Group, prime::PrimeCurveAffine};
++use rand_chacha::ChaCha20Rng;
++use rand_core::SeedableRng;
++use rayon::prelude::*;
++
++const DEFAULT_MIN_LOG_N: u32 = 18;
++const DEFAULT_MAX_LOG_N: u32 = 21;
++const DEFAULT_WARMUPS: usize = 3;
++const DEFAULT_SAMPLES: usize = 10;
++const INPUT_SEED: [u8; 32] = [0x42; 32];
++
++struct BenchmarkResult {
++    log_n: u32,
++    samples: Vec<Duration>,
++}
++
++fn env_value<T>(name: &str, default: T) -> Result<T, String>
++where
++    T: std::str::FromStr,
++    T::Err: std::fmt::Display,
++{
++    match env::var(name) {
++        Ok(value) => value
++            .parse()
++            .map_err(|error| format!("invalid {name}={value:?}: {error}")),
++        Err(env::VarError::NotPresent) => Ok(default),
++        Err(error) => Err(format!("cannot read {name}: {error}")),
++    }
++}
++
++fn run_msm<G>(
++    kernel: &mut LockedMultiexpKernel<'_, G>,
++    worker: &Worker,
++    bases: &Arc<Vec<G>>,
++    exponents: &Arc<Vec<<Scalar as PrimeField>::Repr>>,
++) -> Result<G::Curve, GpuError>
++where
++    G: PrimeCurveAffine<Scalar = Scalar> + GpuName,
++{
++    kernel.with(|gpu| {
++        gpu.multiexp(worker, Arc::clone(bases), Arc::clone(exponents), 0)
++            .map_err(GpuError::from)
++    })
++}
++
++fn percentile(sorted: &[f64], percentile: f64) -> f64 {
++    let rank = percentile * ((sorted.len() - 1) as f64);
++    let low = rank.floor() as usize;
++    let high = rank.ceil() as usize;
++    if low == high {
++        sorted[low]
++    } else {
++        let weight = rank - low as f64;
++        sorted[low] * (1.0 - weight) + sorted[high] * weight
++    }
++}
++
++fn print_statistics(group: &str, log_n: u32, msm_count: u64, samples: &[Duration]) {
++    let mut milliseconds = samples
++        .iter()
++        .map(|duration| duration.as_secs_f64() * 1_000.0)
++        .collect::<Vec<_>>();
++    milliseconds.sort_by(f64::total_cmp);
++
++    let mean = milliseconds.iter().sum::<f64>() / milliseconds.len() as f64;
++    let variance = milliseconds
++        .iter()
++        .map(|sample| (sample - mean).powi(2))
++        .sum::<f64>()
++        / milliseconds.len() as f64;
++    let p05 = percentile(&milliseconds, 0.05);
++    let median = percentile(&milliseconds, 0.5);
++    let p95 = percentile(&milliseconds, 0.95);
++    let p99 = percentile(&milliseconds, 0.99);
++    let n = 1_u64 << log_n;
++    let total_terms = n * msm_count;
++    let terms_per_second = total_terms as f64 / (median / 1_000.0);
++
++    println!(
++        "{group},{log_n},{n},{msm_count},{total_terms},{},{:.3},{p05:.3},{median:.3},{mean:.3},{p95:.3},{p99:.3},{:.3},{:.3},{terms_per_second:.0}",
++        milliseconds.len(),
++        milliseconds[0],
++        milliseconds[milliseconds.len() - 1],
++        variance.sqrt(),
++    );
++}
++
++#[allow(clippy::too_many_arguments)]
++fn benchmark_group<G>(
++    group: &str,
++    all_bases: Vec<G>,
++    all_exponents: &[<Scalar as PrimeField>::Repr],
++    min_log_n: u32,
++    max_log_n: u32,
++    warmups: usize,
++    sample_count: usize,
++    worker: &Worker,
++) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::Error>>
++where
++    G: PrimeCurveAffine<Scalar = Scalar> + GpuName,
++{
++    let mut kernel = LockedMultiexpKernel::<G>::new(true);
++    let mut benchmark_results = Vec::with_capacity((max_log_n - min_log_n + 1) as usize);
++
++    for log_n in min_log_n..=max_log_n {
++        let n = 1_usize << log_n;
++        let bases = Arc::new(all_bases[..n].to_vec());
++        let exponents = Arc::new(all_exponents[..n].to_vec());
++
++        eprintln!("{group} n=2^{log_n}: computing untimed CPU reference...");
++        let expected = multiexp_cpu(
++            worker,
++            (Arc::clone(&bases), 0),
++            FullDensity,
++            Arc::clone(&exponents),
++        )
++        .wait()?;
++
++        eprintln!("{group} n=2^{log_n}: running {warmups} warmups...");
++        for _ in 0..warmups {
++            let result = run_msm(&mut kernel, worker, &bases, &exponents)?;
++            if result != expected {
++                return Err(
++                    format!("incorrect {group} MSM result during warmup for n=2^{log_n}").into(),
++                );
++            }
++            black_box(result);
++        }
++
++        eprintln!("{group} n=2^{log_n}: measuring {sample_count} samples...");
++        let mut samples = Vec::with_capacity(sample_count);
++        for _ in 0..sample_count {
++            let start = Instant::now();
++            let result = run_msm(&mut kernel, worker, &bases, &exponents)?;
++            samples.push(start.elapsed());
++            if result != expected {
++                return Err(format!("incorrect {group} MSM result for n=2^{log_n}").into());
++            }
++            black_box(result);
++        }
++        print_statistics(group, log_n, 1, &samples);
++        benchmark_results.push(BenchmarkResult { log_n, samples });
++    }
++
++    Ok(benchmark_results)
++}
++
++fn print_combined(g1: &[BenchmarkResult], g2: &[BenchmarkResult]) {
++    for (g1_result, g2_result) in g1.iter().zip(g2) {
++        assert_eq!(g1_result.log_n, g2_result.log_n);
++        assert_eq!(g1_result.samples.len(), g2_result.samples.len());
++        let samples = g1_result
++            .samples
++            .iter()
++            .zip(&g2_result.samples)
++            .map(|(g1_sample, g2_sample)| *g1_sample + *g2_sample)
++            .collect::<Vec<_>>();
++        print_statistics("g1+g2", g1_result.log_n, 2, &samples);
++    }
++}
++
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
++        .format_timestamp_millis()
++        .try_init()
++        .ok();
++
++    let min_log_n = env_value("MSM_BENCH_MIN_LOG_N", DEFAULT_MIN_LOG_N)?;
++    let max_log_n = env_value("MSM_BENCH_MAX_LOG_N", DEFAULT_MAX_LOG_N)?;
++    let warmups = env_value("MSM_BENCH_WARMUPS", DEFAULT_WARMUPS)?;
++    let sample_count = env_value("MSM_BENCH_SAMPLES", DEFAULT_SAMPLES)?;
++    let cpu_utilization = env_value("BELLMAN_CPU_UTILIZATION", 0.0_f64)?;
++    let group = env::var("MSM_BENCH_GROUP").unwrap_or_else(|_| "g1".to_owned());
++
++    if min_log_n > max_log_n || max_log_n >= usize::BITS {
++        return Err(format!("invalid log2 range {min_log_n}..={max_log_n}").into());
++    }
++    if warmups == 0 || sample_count == 0 {
++        return Err("MSM_BENCH_WARMUPS and MSM_BENCH_SAMPLES must be positive".into());
++    }
++    if !(0.0..=1.0).contains(&cpu_utilization) || !cpu_utilization.is_finite() {
++        return Err("BELLMAN_CPU_UTILIZATION must be finite and in [0, 1]".into());
++    }
++    if env::var("BELLMAN_NO_GPU").is_ok_and(|value| value != "0") {
++        return Err("BELLMAN_NO_GPU disables the accelerator".into());
++    }
++    if !matches!(group.as_str(), "g1" | "g2" | "both") {
++        return Err("MSM_BENCH_GROUP must be g1, g2, or both".into());
++    }
++
++    let max_n = 1_usize << max_log_n;
++    eprintln!(
++        "configuration: curve=BLS12-381 group={group} min_log_n={min_log_n} \
++         max_log_n={max_log_n} warmups={warmups} samples={sample_count} \
++         cpu_utilization={cpu_utilization}"
++    );
++    eprintln!("generating {max_n} deterministic random bases and scalars...");
++
++    let mut rng = ChaCha20Rng::from_seed(INPUT_SEED);
++    let base_scalars = (0..max_n)
++        .map(|_| Scalar::random(&mut rng))
++        .collect::<Vec<_>>();
++    let all_exponents = (0..max_n)
++        .map(|_| Scalar::random(&mut rng).to_repr())
++        .collect::<Vec<_>>();
++
++    let worker = Worker::new();
++    println!(
++        "group,log_n,n,msm_count,total_terms,samples,min_ms,p05_ms,median_ms,mean_ms,p95_ms,p99_ms,max_ms,stddev_ms,terms_per_second"
++    );
++
++    let g1_results = if matches!(group.as_str(), "g1" | "both") {
++        eprintln!("generating G1 bases...");
++        let bases = base_scalars
++            .par_iter()
++            .map(|scalar| G1Affine::from(G1Projective::generator() * *scalar))
++            .collect::<Vec<_>>();
++        Some(benchmark_group(
++            "g1",
++            bases,
++            &all_exponents,
++            min_log_n,
++            max_log_n,
++            warmups,
++            sample_count,
++            &worker,
++        )?)
++    } else {
++        None
++    };
++
++    let g2_results = if matches!(group.as_str(), "g2" | "both") {
++        eprintln!("generating G2 bases...");
++        let bases = base_scalars
++            .par_iter()
++            .map(|scalar| G2Affine::from(G2Projective::generator() * *scalar))
++            .collect::<Vec<_>>();
++        Some(benchmark_group(
++            "g2",
++            bases,
++            &all_exponents,
++            min_log_n,
++            max_log_n,
++            warmups,
++            sample_count,
++            &worker,
++        )?)
++    } else {
++        None
++    };
++
++    if let (Some(g1_results), Some(g2_results)) = (&g1_results, &g2_results) {
++        print_combined(g1_results, g2_results);
++    }
++
++    Ok(())
++}

@@ -1,0 +1,135 @@
+diff --git a/test/BLS377/Cargo.toml b/test/BLS377/Cargo.toml
+index 8448e0a..47a9bbb 100644
+--- a/test/BLS377/Cargo.toml
++++ b/test/BLS377/Cargo.toml
+@@ -17,10 +17,10 @@ bls12_377 = ["ark-bls12-377/curve"]
+ quiet = []
+ 
+ [dependencies]
+-blst = "^0"
++blst = "=0.3.10"
+ sppark = { path = "sppark/rust" }
+-rand = "^0"
+-rand_chacha = "^0"
++rand = "0.8"
++rand_chacha = "0.3"
+ ark-std = "0.3.0"
+ ark-ff = "0.3.0"
+ ark-ec = { version = "0.3.0", features = [ "parallel" ] }
+diff --git a/test/BLS377/build.rs b/test/BLS377/build.rs
+index 94d8a60..2481418 100644
+--- a/test/BLS377/build.rs
++++ b/test/BLS377/build.rs
+@@ -72,7 +72,7 @@ fn main() {
+     if nvcc.is_ok() {
+         let mut nvcc = cc::Build::new();
+         nvcc.cuda(true);
+-        nvcc.flag("-arch=sm_70");
++        nvcc.flag(&format!("-arch={}", env::var("CUDA_ARCH").unwrap_or_else(|_| "sm_120".into())));
+         nvcc.flag("-maxrregcount=255");
+         nvcc.flag("--default-stream=per-thread");
+         nvcc.flag("-Xcompiler").flag("-Wno-unused-function");
+@@ -90,7 +90,8 @@ fn main() {
+         nvcc.file("msm/msm.cu").compile("blst_cuda_msm");
+ 
+         println!("cargo:rustc-cfg=feature=\"cuda\"");
+-        println!("cargo:rerun-if-changed=cuda");
++        println!("cargo:rerun-if-changed=msm");
++        println!("cargo:rerun-if-env-changed=CUDA_ARCH");
+         println!("cargo:rerun-if-env-changed=CXXFLAGS");
+     } else {
+         panic!("nvcc must be in the path. Consider adding /usr/local/cuda/bin.")
+diff --git a/test/BLS377/.gitignore b/test/BLS377/.gitignore
+new file mode 100644
+index 0000000..b83d222
+--- /dev/null
++++ b/test/BLS377/.gitignore
+@@ -0,0 +1 @@
++/target/
+diff --git a/test/BLS377/examples/msm_bench.rs b/test/BLS377/examples/msm_bench.rs
+new file mode 100644
+index 0000000..edeff07
+--- /dev/null
++++ b/test/BLS377/examples/msm_bench.rs
+@@ -0,0 +1,63 @@
++//! G1 benchmark for cuZK's original BLS12-377 GPU implementation.
++//! Run each size in a fresh process: the upstream context has no destructor.
++use ark_bls12_377::{Fr, G1Affine, G1Projective};
++use ark_ec::{msm::VariableBaseMSM, ProjectiveCurve};
++use ark_ff::PrimeField;
++use ark_std::UniformRand;
++use blst_msm::{multi_scalar_mult, multi_scalar_mult_init};
++use rand::SeedableRng;
++use rand_chacha::ChaCha20Rng;
++use rayon::prelude::*;
++use std::{env, hint::black_box, time::Instant};
++
++fn option(name: &str, default: usize) -> usize {
++    env::var(name).map(|s| s.parse().expect(name)).unwrap_or(default)
++}
++fn percentile(v: &[f64], p: f64) -> f64 {
++    let rank = p * (v.len() - 1) as f64;
++    let lo = rank.floor() as usize;
++    let hi = rank.ceil() as usize;
++    v[lo] + (v[hi] - v[lo]) * (rank - lo as f64)
++}
++fn main() {
++    let log_n = option("MSM_BENCH_LOG_N", 18);
++    let warmups = option("MSM_BENCH_WARMUPS", 3);
++    let samples = option("MSM_BENCH_SAMPLES", 10);
++    assert!((1..=21).contains(&log_n) && warmups > 0 && samples > 0);
++    let n = 1usize << log_n;
++    eprintln!("BLS12-377 G1: n=2^{log_n}, warmups={warmups}, samples={samples}");
++    let mut rng = ChaCha20Rng::from_seed([0x42; 32]);
++    let base_scalars: Vec<_> = (0..n).map(|_| Fr::rand(&mut rng)).collect();
++    let scalars: Vec<_> = (0..n).map(|_| Fr::rand(&mut rng).into_repr()).collect();
++    eprintln!("Generating deterministic random subgroup points...");
++    let points: Vec<G1Projective> = base_scalars.par_iter()
++        .map(|s| G1Projective::prime_subgroup_generator().mul(s.into_repr())).collect();
++    let points: Vec<G1Affine> = G1Projective::batch_normalization_into_affine(&points);
++    eprintln!("Computing untimed CPU reference...");
++    let expected = VariableBaseMSM::multi_scalar_mul(&points, &scalars);
++    let init_start = Instant::now();
++    let mut context = multi_scalar_mult_init(&points);
++    eprintln!("Context initialization and base upload: {:.3} ms", init_start.elapsed().as_secs_f64() * 1000.0);
++    for _ in 0..warmups {
++        let result = multi_scalar_mult(&mut context, &points, &scalars);
++        assert_eq!(result[0], expected, "GPU warmup mismatch");
++        black_box(result);
++    }
++    let mut timings = Vec::new();
++    for sample in 0..samples {
++        let start = Instant::now();
++        let result = multi_scalar_mult(&mut context, &points, &scalars);
++        let ms = start.elapsed().as_secs_f64() * 1000.0;
++        assert_eq!(result[0], expected, "GPU sample mismatch");
++        black_box(result);
++        timings.push(ms);
++        eprintln!("sample,{log_n},{sample},{ms:.6}");
++    }
++    timings.sort_by(f64::total_cmp);
++    let mean = timings.iter().sum::<f64>() / samples as f64;
++    let stddev = (timings.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / samples as f64).sqrt();
++    let median = percentile(&timings, 0.5);
++    println!("curve,group,log_n,n,samples,min_ms,p05_ms,median_ms,mean_ms,p95_ms,p99_ms,max_ms,stddev_ms,terms_per_second");
++    println!("bls12-377,g1,{log_n},{n},{samples},{:.3},{:.3},{median:.3},{mean:.3},{:.3},{:.3},{:.3},{stddev:.3},{:.0}", timings[0], percentile(&timings, 0.05), percentile(&timings, 0.95), percentile(&timings, 0.99), timings[samples-1], n as f64 / (median / 1000.0));
++    eprintln!("All {warmups} warmups and {samples} samples matched the CPU reference.");
++}
+diff --git a/test/BLS377/run_msm_bench.sh b/test/BLS377/run_msm_bench.sh
+new file mode 100755
+index 0000000..1393d3b
+--- /dev/null
++++ b/test/BLS377/run_msm_bench.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd "$(dirname "$0")"
++output="${1:-../../benchmark-results}"
++mkdir -p "$output"
++export CUDA_ARCH="${CUDA_ARCH:-sm_120}"
++export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
++cargo build --release --locked --example msm_bench
++for size in 18 19 20 21; do
++    MSM_BENCH_LOG_N="$size" target/release/examples/msm_bench \
++        > "$output/bls12-377-$size.csv" 2> "$output/bls12-377-$size.log"
++done
