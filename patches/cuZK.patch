@@ -1,0 +1,359 @@
+diff --git a/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cu b/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cu
+index da748df..235abde 100755
+--- a/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cu
++++ b/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cu
+@@ -443,6 +443,98 @@ __device__ void bls12_381_G1::p_batch_to_special(libstl::vector<bls12_381_G1> &v
+     libstl::resetlock(lockMem);
+ }
+ 
++__host__ void bls12_381_G1::p_batch_to_special_host(libstl::vector<bls12_381_G1> &vec, size_t gridSize, size_t blockSize)
++{
++    size_t total = vec.size_host();
++    size_t tnum = gridSize * blockSize;
++    size_t alloc_size = (total + tnum - 1) / tnum * (sizeof(size_t) + sizeof(bls12_381_Fq));
++    bls12_381_G1* self = this;
++
++    size_t lockMem;
++    libstl::lock_host(lockMem);
++
++    libstl::launch<<<1, 1>>>
++    (
++        [=]
++        __device__ ()
++        {
++            _batch_to_special_pAllocator = libstl::allocate(gridSize, blockSize, 2124 + alloc_size);
++            gmp_set_parallel_allocator_(_batch_to_special_pAllocator);
++        }
++    );
++    cudaStreamSynchronize(0);
++
++    libstl::vector<bls12_381_G1>* pvec = &vec;
++    libstl::launch<<<gridSize, blockSize>>>
++    (
++        [=]
++        __device__ ()
++        {
++            libstl::vector<bls12_381_G1>& vec = *pvec;
++            bls12_381_Fq instance(self->params->fq_params);
++            const bls12_381_Fq one = instance.one();
++            const bls12_381_Fq zero = instance.zero();
++            const bls12_381_G1 g1_zero = self->zero();
++
++            size_t tid = blockDim.x * blockIdx.x + threadIdx.x;
++            size_t ktnum = gridDim.x * blockDim.x;
++            size_t ktotal = vec.size();
++            size_t range_s = (ktotal + ktnum - 1) / ktnum * tid;
++            size_t range_e = (ktotal + ktnum - 1) / ktnum * (tid + 1);
++            libstl::vector<size_t> zero_idx;
++            zero_idx.set_parallel_allocator(_batch_to_special_pAllocator);
++            zero_idx.resize(range_e - range_s);
++            size_t zero_length = range_e - range_s - 1;
++            size_t non_zero_length = 0;
++
++            for(size_t i=range_s; i < range_e && i < ktotal; i++)
++            {
++                if(vec[i] == g1_zero)
++                {
++                    zero_idx[zero_length--] = i;
++                }
++                else
++                {
++                    zero_idx[non_zero_length++] = i;
++                }
++            }
++
++            p_batch_to_special_invert(vec, zero_idx, non_zero_length, instance);
++
++            for (size_t i = range_s; i < range_e && i < ktotal; ++i)
++            {
++                if(vec[i] == g1_zero)
++                {
++                    vec[i].X = zero;
++                    vec[i].Y = one;
++                    vec[i].Z = zero;
++                }
++                else
++                {
++                    bls12_381_Fq Z2 = vec[i].Z.squared();
++                    bls12_381_Fq Z3 = vec[i].Z * Z2;
++
++                    vec[i].X = vec[i].X * Z2;
++                    vec[i].Y = vec[i].Y * Z3;
++                    vec[i].Z = one;
++                }
++            }
++        }
++    );
++    cudaStreamSynchronize(0);
++
++    libstl::launch<<<1, 1>>>
++    (
++        [=]
++        __device__ ()
++        {
++            gmp_set_serial_allocator_();
++        }
++    );
++    cudaStreamSynchronize(0);
++    libstl::resetlock_host(lockMem);
++}
++
+ }
+ 
+ #endif
+diff --git a/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cuh b/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cuh
+index bb6b61d..b6b5007 100755
+--- a/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cuh
++++ b/depends/libff-cuda/curves/bls12_381/bls12_381_g1.cuh
+@@ -80,6 +80,7 @@ public:
+ 
+     __device__ void batch_to_special(libstl::vector<bls12_381_G1> &vec);
+     __device__ void p_batch_to_special(libstl::vector<bls12_381_G1> &vec, size_t gridSize, size_t blockSize);
++    __host__ void p_batch_to_special_host(libstl::vector<bls12_381_G1> &vec, size_t gridSize, size_t blockSize);
+ };
+ 
+ template<mp_size_t_ m>
+diff --git a/test/BLS377/Cargo.toml b/test/BLS377/Cargo.toml
+index 8448e0a..e55afbf 100644
+--- a/test/BLS377/Cargo.toml
++++ b/test/BLS377/Cargo.toml
+@@ -14,17 +14,20 @@ portable = [ "blst/portable" ]
+ # Binary can be executed on Broadwell+ and Ryzen+ systems.
+ force-adx = [ "blst/force-adx" ]
+ bls12_377 = ["ark-bls12-377/curve"]
++bls12_381 = ["ark-bls12-381/curve"]
+ quiet = []
+ 
+ [dependencies]
+ blst = "^0"
+ sppark = { path = "sppark/rust" }
+-rand = "^0"
+-rand_chacha = "^0"
++rand = "0.8"
++rand_chacha = "0.3"
++rand_core = "0.6"
+ ark-std = "0.3.0"
+ ark-ff = "0.3.0"
+ ark-ec = { version = "0.3.0", features = [ "parallel" ] }
+ ark-bls12-377 = { version = "0.3.0" }
++ark-bls12-381 = { version = "0.3.0", optional = true }
+ 
+ [build-dependencies]
+ cc = "^1.0.70"
+@@ -37,3 +40,7 @@ rayon = "1.5"
+ [[bench]]
+ name = "msm"
+ harness = false
++
++[[bin]]
++name = "cuzk_msm_bench"
++path = "src/bin/cuzk_msm_bench.rs"
+diff --git a/test/BLS377/build.rs b/test/BLS377/build.rs
+index 94d8a60..1f687bd 100644
+--- a/test/BLS377/build.rs
++++ b/test/BLS377/build.rs
+@@ -6,7 +6,11 @@ use std::env;
+ use std::path::PathBuf;
+ 
+ fn main() {
+-    let curve = "FEATURE_BLS12_377";
++    let curve = if cfg!(feature = "bls12_381") {
++        "FEATURE_BLS12_381"
++    } else {
++        "FEATURE_BLS12_377"
++    };
+ 
+     // account for cross-compilation [by examining environment variable]
+     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+@@ -72,7 +76,9 @@ fn main() {
+     if nvcc.is_ok() {
+         let mut nvcc = cc::Build::new();
+         nvcc.cuda(true);
+-        nvcc.flag("-arch=sm_70");
++        let arch = env::var("NVCC_ARCH").unwrap_or_else(|_| "native".to_string());
++        nvcc.flag(&format!("-arch={}", arch));
++        nvcc.flag("-std=c++14");
+         nvcc.flag("-maxrregcount=255");
+         nvcc.flag("--default-stream=per-thread");
+         nvcc.flag("-Xcompiler").flag("-Wno-unused-function");
+@@ -87,6 +93,9 @@ fn main() {
+         if let Some(include) = env::var_os("DEP_SPPARK_ROOT") {
+             nvcc.include(include);
+         }
++        if cfg!(feature = "bls12_381") {
++            nvcc.include("/home/mrowkam/zera-icicle-benchmarks/third_party/sppark");
++        }
+         nvcc.file("msm/msm.cu").compile("blst_cuda_msm");
+ 
+         println!("cargo:rustc-cfg=feature=\"cuda\"");
+diff --git a/test/BLS377/msm/msm.cu b/test/BLS377/msm/msm.cu
+index 41568ba..1374f57 100644
+--- a/test/BLS377/msm/msm.cu
++++ b/test/BLS377/msm/msm.cu
+@@ -2,7 +2,11 @@
+ #include <cuda.h>
+ #include <sys/mman.h>
+ 
++#ifdef FEATURE_BLS12_381
++#include <ff/bls12-381.hpp>
++#else
+ #include <ff/bls12-377.hpp>
++#endif
+ #include <ec/jacobian_t.hpp>
+ #include <ec/xyzz_t.hpp>
+ 
+@@ -28,7 +32,11 @@ constexpr static int log2(int n)
+ static const int NTHRBITS = log2(NTHREADS);
+ 
+ #ifndef NBITS
+-# define NBITS 253
++# ifdef FEATURE_BLS12_381
++#  define NBITS 255
++# else
++#  define NBITS 253
++# endif
+ #endif
+ #ifndef WBITS
+ # define WBITS 18
+diff --git a/test/BLS377/sppark/ff/bls12-377.hpp b/test/BLS377/sppark/ff/bls12-377.hpp
+index 96f8c4b..306e6b4 100644
+--- a/test/BLS377/sppark/ff/bls12-377.hpp
++++ b/test/BLS377/sppark/ff/bls12-377.hpp
+@@ -65,7 +65,7 @@ static const vec384 BLS12_377_ONE = {   /* (1<<384)%P */
+     TO_LIMB_T(0x9f7db3a98a7d3ff2), TO_LIMB_T(0x7b4e97b76e7c6305),
+     TO_LIMB_T(0x4cf495bf803c84e8), TO_LIMB_T(0x008d6661e2fdf49a)
+ };
+-typedef blst_384_t<BLS12_377_P, 0x8508bfffffffffffu,
++typedef blst_384_t<377, BLS12_377_P, 0x8508bfffffffffffu,
+                    BLS12_377_RR, BLS12_377_ONE> fp_t;
+ 
+ static const vec256 BLS12_377_r = { 
+@@ -80,6 +80,6 @@ static const vec256 BLS12_377_rONE = {  /* (1<<256)%r */
+     TO_LIMB_T(0x7d1c7ffffffffff3), TO_LIMB_T(0x7257f50f6ffffff2),
+     TO_LIMB_T(0x16d81575512c0fee), TO_LIMB_T(0x0d4bda322bbb9a9d)
+ };
+-typedef blst_256_t<BLS12_377_r, 0xa117fffffffffffu,
++typedef blst_256_t<253, BLS12_377_r, 0xa117fffffffffffu,
+                    BLS12_377_rRR, BLS12_377_rONE> fr_t;
+ #endif
+diff --git a/test/BLS377/src/lib.c b/test/BLS377/src/lib.c
+index e69de29..4c7bf67 100644
+--- a/test/BLS377/src/lib.c
++++ b/test/BLS377/src/lib.c
+@@ -0,0 +1,2 @@
++// Placeholder C object so cc::Build has a translation unit.
++void blst_msm_c_placeholder(void) {}
+diff --git a/test/BLS377/src/lib.rs b/test/BLS377/src/lib.rs
+index 41d2733..732d3a5 100644
+--- a/test/BLS377/src/lib.rs
++++ b/test/BLS377/src/lib.rs
+@@ -3,6 +3,9 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ use std::os::raw::c_void;
++#[cfg(feature = "bls12_381")]
++use ark_bls12_381::{Fr, G1Affine};
++#[cfg(not(feature = "bls12_381"))]
+ use ark_bls12_377::{Fr, G1Affine};
+ use ark_ec::AffineCurve;
+ use ark_ff::PrimeField;
+diff --git a/test/MSMtestbls.cu b/test/MSMtestbls.cu
+index b60e5b6..97cd95b 100644
+--- a/test/MSMtestbls.cu
++++ b/test/MSMtestbls.cu
+@@ -112,11 +112,20 @@ void instance_init_host(h_instance_params* ip)
+ 
+ 
+ template<typename ppT>
+-__global__ void generate_MP(MSM_params<ppT>* mp, instance_params* ip, size_t size)
++void generate_MP(MSM_params<ppT>* mp, instance_params* ip, size_t size)
+ {
+-    new ((void*)mp) MSM_params<ppT>();
+-    mp->vf.presize(size, 512, 32);
+-    mp->vg.presize(size, 512, 32);
++    libstl::launch<<<1, 1>>>
++    (
++        [=]
++        __device__ ()
++        {
++            new ((void*)mp) MSM_params<ppT>();
++        }
++    );
++    cudaStreamSynchronize(0);
++
++    mp->vf.presize_host(size, 512, 32);
++    mp->vg.presize_host(size, 512, 32);
+ 
+     libstl::launch<<<512, 32>>>
+     (
+@@ -139,9 +148,9 @@ __global__ void generate_MP(MSM_params<ppT>* mp, instance_params* ip, size_t siz
+             }
+         }
+     );
+-    cudaDeviceSynchronize();
++    cudaStreamSynchronize(0);
+ 
+-    ip->g1_instance.p_batch_to_special(mp->vg, 160, 32);
++    ip->g1_instance.p_batch_to_special_host(mp->vg, 160, 32);
+ }
+ 
+ struct Mem
+@@ -154,8 +163,7 @@ void* multi_init_params(void* params)
+ {
+     Mem* device_mem = (Mem*) params;
+     cudaSetDevice(device_mem->device_id);
+-    size_t init_size = 1024 * 1024 * 1024;
+-    init_size *= 20;
++    size_t init_size = 1024ull * 1024 * 1024 * 8; // 8 GiB pool (5080 has 16 GiB)
+     if( cudaMalloc( (void**)&device_mem->mem, init_size ) != cudaSuccess) printf("device malloc error!\n");
+     libstl::initAllocator(device_mem->mem, init_size);
+     init_params<<<1, 1>>>();
+@@ -210,7 +218,7 @@ void* multi_MSM(void* msm)
+     cudaEventRecord( eventMSMStart, 0); 
+     cudaEventSynchronize(eventMSMStart);
+ 
+-    for(size_t i=0; i<1; i++)
++    for(size_t i=0; i<3; i++)
+     {
+         it->res = libff::p_multi_exp_faster_multi_GPU_host<libff::G1<ppT>, libff::Fr<ppT>, libff::multi_exp_method_naive_plain>(it->mp->vg, it->mp->vf, it->ip->instance, it->ip->g1_instance, 512, 32);
+         cudaDeviceSynchronize();
+@@ -220,7 +228,7 @@ void* multi_MSM(void* msm)
+     cudaEventSynchronize(eventMSMEnd);
+     float   TimeMSM;
+     cudaEventElapsedTime( &TimeMSM, eventMSMStart, eventMSMEnd );
+-    printf( "Time thread %lu for MSM:  %3.5f ms\n", it->device_id, TimeMSM );
++    printf( "Time thread %lu for MSM:  %3.5f ms (3 trials, %.5f ms avg)\n", it->device_id, TimeMSM, TimeMSM / 3.f );
+ 
+     return 0;
+ }
+@@ -321,7 +329,7 @@ int main(int argc, char* argv[])
+     {
+         cudaSetDevice(i);
+         if( cudaMalloc( (void**)&mp[i], sizeof(MSM_params<bls12_381_pp>)) != cudaSuccess) printf("mp malloc error!\n");
+-        generate_MP<bls12_381_pp><<<1, 1>>>(mp[i], ip[i], num_v);
++        generate_MP<bls12_381_pp>(mp[i], ip[i], num_v);
+     }
+     for(size_t i=0; i<deviceCount; i++)
+     {
+diff --git a/test/Makefile b/test/Makefile
+index 4025143..1b4f804 100644
+--- a/test/Makefile
++++ b/test/Makefile
+@@ -1,7 +1,16 @@
+ msma:
+ 	nvcc -arch=sm_35 -rdc=true --expt-extended-lambda ./MSMtestbn.cu libgmp.a ../depends/libff-cuda/curves/alt_bn128/alt_bn128_pp_host.cu  ../depends/libff-cuda/curves/alt_bn128/alt_bn128_init_host.cu  ../depends/libff-cuda/curves/alt_bn128/alt_bn128_g1_host.cu ../depends/libff-cuda/curves/alt_bn128/alt_bn128_g2_host.cu  ../depends/libstl-cuda/memory.cu ../depends/libff-cuda/common/utils.cu ../depends/libff-cuda/mini-mp-cuda/mini-mp-cuda.cu -o msmtesta
++NVCC ?= nvcc
++ARCH ?= native
++GMP_INC ?= /tmp/gmp-dev/usr/include
++NVCCFLAGS := -arch=$(ARCH) -rdc=true --expt-extended-lambda -O3 -std=c++14 --compiler-options -fPIC \
++	-include $(CURDIR)/cdp_sm90.h \
++	-I$(GMP_INC) -I$(GMP_INC)/x86_64-linux-gnu
++
+ msmb:
+-	nvcc -arch=sm_35 -rdc=true --expt-extended-lambda ./MSMtestbls.cu libgmp.a ../depends/libff-cuda/curves/bls12_381/bls12_381_pp_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_init_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_g1_host.cu ../depends/libff-cuda/curves/bls12_381/bls12_381_g2_host.cu  ../depends/libstl-cuda/memory.cu ../depends/libff-cuda/common/utils.cu ../depends/libff-cuda/mini-mp-cuda/mini-mp-cuda.cu -o msmtestb
++	$(NVCC) $(NVCCFLAGS) ./MSMtestbls.cu libgmp.a ../depends/libff-cuda/curves/bls12_381/bls12_381_pp_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_init_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_g1_host.cu ../depends/libff-cuda/curves/bls12_381/bls12_381_g2_host.cu  ../depends/libstl-cuda/memory.cu ../depends/libff-cuda/common/utils.cu ../depends/libff-cuda/mini-mp-cuda/mini-mp-cuda.cu -lcudadevrt -o msmtestb
++nttb:
++	$(NVCC) $(NVCCFLAGS) ./NTTtestbls.cu libgmp.a ../depends/libff-cuda/curves/bls12_381/bls12_381_pp_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_init_host.cu  ../depends/libff-cuda/curves/bls12_381/bls12_381_g1_host.cu ../depends/libff-cuda/curves/bls12_381/bls12_381_g2_host.cu  ../depends/libstl-cuda/memory.cu ../depends/libff-cuda/common/utils.cu ../depends/libff-cuda/mini-mp-cuda/mini-mp-cuda.cu -lcudadevrt -o ntttestb
+ msmm:
+ 	nvcc -arch=sm_35 -rdc=true --expt-extended-lambda ./MSMtestmnt.cu libgmp.a ../depends/libff-cuda/curves/mnt4753/mnt4753_pp_host.cu ../depends/libff-cuda/curves/mnt4753/mnt4753_init_host.cu  ../depends/libff-cuda/curves/mnt4753/mnt4753_g1_host.cu ../depends/libff-cuda/curves/mnt4753/mnt4753_g2_host.cu ../depends/libstl-cuda/memory.cu ../depends/libff-cuda/common/utils.cu ../depends/libff-cuda/mini-mp-cuda/mini-mp-cuda.cu -o msmtestm
+ 

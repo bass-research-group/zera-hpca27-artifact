@@ -1,0 +1,19 @@
+[package]
+name = "bellperson_msm"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["cuda"]
+cuda = []
+
+[dependencies]
+ec-gpu-gen = { version = "0.7", features = ["cuda"] }
+blstrs = { version = "0.7", features = ["gpu", "__private_bench"] }
+ff = "0.13"
+group = "0.13"
+rand = "0.8"
+
+[build-dependencies]
+ec-gpu-gen = { version = "0.7", features = ["cuda"] }
+blstrs = { version = "0.7", features = ["gpu", "__private_bench"] }

@@ -1,0 +1,19 @@
+# Editor and IDE files
+.cache/
+.vscode/
+.idea/
+
+# Python venv
+.venv/
+
+# Build directories
+build*/
+cilk_bugs/
+
+perf.data*
+*.ncu-rep
+
+# User presets
+CMakeUserPresets.json
+
+notes/

@@ -69,6 +69,18 @@ Testing/
 
 # Harness outputs and fetched inputs
 /work/
-/results/
+/results/*
+!/results/expected/
 /inputs/
 harness/env.sh
+
+# Full-reproduction scripts (REPRODUCE-ALL.md)
+/build/
+results/run/
+results/quick/
+results/zera_gpu_best/
+.venv/
+/deps/
+__pycache__/
+/figures/*
+!/figures/expected/

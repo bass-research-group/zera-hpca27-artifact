@@ -1,0 +1,5 @@
+log_n,naive_atomics_ms,hierarchical_ms,hierarchical_fused_ms
+18,4336.3,1.13,1.05
+19,TIMEOUT,2.20,2.02
+20,TIMEOUT,4.34,3.95
+21,TIMEOUT,8.74,8.01

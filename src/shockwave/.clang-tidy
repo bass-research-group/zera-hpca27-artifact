@@ -1,0 +1,2 @@
+---
+Checks: 'cppcoreguidelines-*,modernize-*,bugprone-*,-*-avoid-do-while,-*-avoid-c-arrays,-*-pointer-arithmetic,-*-nodiscard,-*msc51-cpp,-*-easily-swappable-parameters'

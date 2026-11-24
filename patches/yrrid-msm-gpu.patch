@@ -1,0 +1,249 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 662db0d..0885f56 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,8 +18,9 @@ quiet = []
+ 
+ [dependencies]
+ blst = "^0"
+-rand = "^0"
+-rand_chacha = "^0"
++rand = "0.8"
++rand_chacha = "0.3"
++rand_core = "0.6"
+ ark-std = "0.3.0"
+ ark-ff = "0.3.0"
+ ark-ec = { version = "0.3.0", features = [ "parallel" ] }
+@@ -36,3 +37,7 @@ rayon = "1.5"
+ [[bench]]
+ name = "msm"
+ harness = false
++
++[[bin]]
++name = "yrrid_msm_bench"
++path = "src/bin/yrrid_msm_bench.rs"
+diff --git a/build.rs b/build.rs
+index 3007803..78a6ad6 100644
+--- a/build.rs
++++ b/build.rs
+@@ -72,7 +72,8 @@ fn main() {
+     if nvcc.is_ok() {
+         let mut nvcc = cc::Build::new();
+         nvcc.cuda(true);
+-        nvcc.flag("-arch=sm_80");
++        let arch = env::var("NVCC_ARCH").unwrap_or_else(|_| "native".to_string());
++        nvcc.flag(&format!("-arch={}", arch));
+         if let Some(def) = cc_opt {
+             nvcc.define(def, None);
+         }
+diff --git a/src/lib.rs b/src/lib.rs
+index 79c95b7..88f56f9 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,8 +39,14 @@ pub fn multi_scalar_mult_init<G: AffineCurve>(
+     points: &[G],
+ ) -> MultiScalarMultContext {
+ 
+-    let max_points = 1<<26;
+-    let max_batches = 16;
++    let max_points = std::env::var("YRRID_MAX_POINTS")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(1 << 22);
++    let max_batches = std::env::var("YRRID_MAX_BATCHES")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(4);
+     let npoints = points.len();
+     
+     let ret = MultiScalarMultContext {
+diff --git a/yrrid-msm/MSM.cu b/yrrid-msm/MSM.cu
+index b407585..0dc03d6 100644
+--- a/yrrid-msm/MSM.cu
++++ b/yrrid-msm/MSM.cu
+@@ -9,6 +9,7 @@ Written by Niall Emmart.
+ 
+ #include <stdio.h>
+ #include <stdint.h>
++#include <stdlib.h>
+ 
+ #include "MSM.h"
+ 
+@@ -144,6 +145,7 @@ MSMContext::MSMContext(uint32_t _maxPoints, uint32_t _maxBatches) {
+   maxPoints=ROUND256(_maxPoints);
+   maxBatches=_maxBatches;
+   smCount=0;
++  partitionBlocks=0;
+   errorState=0;
+   gpuPlanningMemory=NULL;
+   gpuPointsMemory=NULL;
+@@ -302,11 +304,27 @@ int32_t MSMContext::initializeGPU() {
+   CUDA_CHECK(cudaGetDeviceProperties(&properties, 0));
+ 
+   smCount=properties.multiProcessorCount;
+-  
++
+   CUDA_CHECK(cudaFuncSetAttribute(partition1024Kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 64*1024));
+   CUDA_CHECK(cudaFuncSetAttribute(partition4096Kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 64*1024));
+   CUDA_CHECK(cudaFuncSetAttribute(sortCountsKernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 96*1024));
+   CUDA_CHECK(cudaFuncSetAttribute(computeBucketSums, cudaFuncAttributeMaxDynamicSharedMemorySize, 96*1024));
++  {
++    int occ = 0;
++    CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
++        &occ, partition1024Kernel, 1024, 64 * 1024));
++    int coop = 0;
++    CUDA_CHECK(cudaDeviceGetAttribute(&coop, cudaDevAttrCooperativeLaunch, 0));
++    partitionBlocks = (uint32_t)((occ < 1) ? 1 : occ) * smCount;
++    if (const char* env = getenv("YRRID_COOP_BLOCKS"))
++      partitionBlocks = (uint32_t)atoi(env);
++    if (partitionBlocks < 1)
++      partitionBlocks = 1;
++    fprintf(stderr,
++            "[yrrid-msm] sm=%u coopLaunch=%d sharedOptin=%zu partition1024 occ/SM=%d coopBlocks=%u\n",
++            smCount, coop, properties.sharedMemPerBlockOptin, occ, partitionBlocks);
++    fflush(stderr);
++  }
+   
+   CUDA_CHECK(cudaStreamCreate(&runStream));
+   CUDA_CHECK(cudaStreamCreate(&memoryStream));
+@@ -417,7 +435,9 @@ int32_t MSMContext::msmRun(uint64_t* projectiveResultsPtr, void* scalarsPtr,  ui
+   CUDA_CHECK(cudaEventRecord(timer1, runStream));  
+ 
+   for(uint32_t batch=1;batch<=batches;batch++) {    
+-    if(batch>0)
++    // Loop starts at 1; waiting on the first iteration deadlocks because
++    // writeComplete is only recorded when a later batch copies scalars.
++    if(batch>1)
+       CUDA_CHECK(cudaStreamWaitEvent(runStream, writeComplete));
+ 
+     // This kernel breaks each scalar value into 11 windows, and does signed-digit processing.  The window value
+@@ -435,7 +455,7 @@ int32_t MSMContext::msmRun(uint64_t* projectiveResultsPtr, void* scalarsPtr,  ui
+     // points are processed first.
+   
+     initializeCountersSizesAtomicsHistogramKernel<<<smCount, 256, 0, runStream>>>(ml.counters, ml.sizes, ml.atomics, ml.histogram);
+-    CUDA_CHECK(cudaLaunchCooperativeKernel((const void*)partition1024Kernel, dim3(smCount), dim3(1024), partition1024Args, 64*1024, runStream));
++    CUDA_CHECK(cudaLaunchCooperativeKernel((const void*)partition1024Kernel, dim3(partitionBlocks), dim3(1024), partition1024Args, 64*1024, runStream));
+     CUDA_CHECK(cudaLaunchCooperativeKernel((const void*)sizesPrefixSumKernel, dim3(11), dim3(1024), sizesPrefixSumArgs, 0, runStream));
+     partition4096Kernel<<<smCount, 1024, 64*1024, runStream>>>(ml.points, ml.unsortedTriple, ml.scratch, ml.prefixSumSizes, ml.sizes, ml.pages, ml.atomics, points);
+     histogramPrefixSumKernel<<<smCount, 1024, 0, runStream>>>(ml.histogram, ml.unsortedTriple);
+diff --git a/yrrid-msm/MSM.h b/yrrid-msm/MSM.h
+index 414e0fc..87fd838 100644
+--- a/yrrid-msm/MSM.h
++++ b/yrrid-msm/MSM.h
+@@ -36,6 +36,7 @@ class MSMContext {
+   uint32_t     maxPoints;
+   uint32_t     maxBatches;
+   uint32_t     smCount;
++  uint32_t     partitionBlocks;
+   uint32_t     preprocessedPoints;
+   void*        gpuPlanningMemory;
+   void*        gpuPointsMemory;
+diff --git a/yrrid-msm/Support.cu b/yrrid-msm/Support.cu
+index 57c25fe..3e62576 100644
+--- a/yrrid-msm/Support.cu
++++ b/yrrid-msm/Support.cu
+@@ -21,7 +21,7 @@ __device__ __forceinline__ void* byteOffset(void* address, uint32_t index, uint3
+ 
+ __device__ __forceinline__ void load_shared_u4(uint32_t& x, uint32_t& y, uint32_t& z, uint32_t& w, uint32_t sAddr) {
+   uint4 load;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("ld.shared.v4.u32 {%0,%1,%2,%3},[%4];" : "=r"(load.x), "=r"(load.y), "=r"(load.z), "=r"(load.w) : "r"(sAddr));
+   x=load.x;
+   y=load.y;
+@@ -31,12 +31,13 @@ __device__ __forceinline__ void load_shared_u4(uint32_t& x, uint32_t& y, uint32_
+ 
+ __device__ __forceinline__ uint32_t load_shared_byte(uint32_t sAddr) {
+   uint32_t r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("ld.shared.b8 %0,[%1];" : "=r"(r) : "r"(sAddr));
+   return r & 0xFF;
+ }
+ 
+ __device__ __forceinline__ void store_shared_byte(uint32_t sAddr, uint32_t value) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("st.shared.b8 [%0],%1;" : : "r"(sAddr), "r"(value));
+ }
+ 
+diff --git a/yrrid-msm/asm.cu b/yrrid-msm/asm.cu
+index d5b498b..89d1fb2 100644
+--- a/yrrid-msm/asm.cu
++++ b/yrrid-msm/asm.cu
+@@ -10,58 +10,71 @@ Written by Niall Emmart.
+ 
+ ***/
+ 
++// Yrrid's PTX treats sAddr as a byte offset from the start of dynamic smem.
++// On Ampere that was also shared-state address 0. On Blackwell the CTA
++// reserves a prefix (0x400 here), so raw [0] does not alias extern __shared__.
++__device__ __forceinline__ uint32_t shared_abs(uint32_t sAddr) {
++  extern __shared__ char yrrid_dyn_smem[];
++  return static_cast<uint32_t>(__cvta_generic_to_shared(yrrid_dyn_smem)) + sAddr;
++}
++
+ __device__ __forceinline__ uint32_t load_shared_u32(uint32_t sAddr) {
+   uint32_t r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("ld.shared.u32 %0,[%1];" : "=r"(r) : "r"(sAddr));
+   return r;
+ }
+ 
+ __device__ __forceinline__ void store_shared_u32(uint32_t sAddr, uint32_t value) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("st.shared.u32 [%0],%1;" : : "r"(sAddr), "r"(value));
+ }
+ 
+ __device__ __forceinline__ uint32_t shared_atomic_add_u32(uint32_t sAddr, uint32_t value) {
+   uint32_t r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("atom.shared.add.u32 %0,[%1],%2;" : "=r"(r) : "r"(sAddr), "r"(value));
+   return r;
+ }
+ 
+ __device__ __forceinline__ uint32_t shared_atomic_exch_u32(uint32_t sAddr, uint32_t value) {
+   uint32_t r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("atom.shared.exch.b32 %0,[%1],%2;" : "=r"(r) : "r"(sAddr), "r"(value));
+   return r;
+ }
+ 
+ __device__ __forceinline__ void shared_reduce_add_u32(uint32_t sAddr, uint32_t value) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("red.shared.add.u32 [%0],%1;" : : "r"(sAddr), "r"(value)); 
+ }
+ 
+ __device__ __forceinline__ uint2 load_shared_u2(uint32_t sAddr) {
+   uint2 r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("ld.shared.v2.u32 {%0,%1},[%2];" : "=r"(r.x), "=r"(r.y) : "r"(sAddr));
+   return r;
+ }
+ 
+ __device__ __forceinline__ void store_shared_u2(uint32_t sAddr, uint2 value) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("st.shared.v2.u32 [%0],{%1,%2};" : : "r"(sAddr), "r"(value.x), "r"(value.y));
+ }
+ 
+ __device__ __forceinline__ uint4 load_shared_u4(uint32_t sAddr) {
+   uint4 r;
+-  
++  sAddr = shared_abs(sAddr);
+   asm volatile ("ld.shared.v4.u32 {%0,%1,%2,%3},[%4];" : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w) : "r"(sAddr));
+   return r;
+ }
+ 
+ __device__ __forceinline__ void store_shared_u4(uint32_t sAddr, uint4 value) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("st.shared.v4.u32 [%0],{%1,%2,%3,%4};" : : "r"(sAddr), "r"(value.x), "r"(value.y), "r"(value.z), "r"(value.w));
+ }
+ 
+ __device__ __forceinline__ void shared_async_copy_u4(uint32_t sAddr, void* ptr) {
++  sAddr = shared_abs(sAddr);
+   asm volatile ("cp.async.cg.shared.global [%0], [%1], 16;" : : "r"(sAddr), "l"(ptr));
+ }
+ 

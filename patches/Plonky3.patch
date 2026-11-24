@@ -1,0 +1,60 @@
+diff --git a/keccak-air/examples/prove_baby_bear_sha256.rs b/keccak-air/examples/prove_baby_bear_sha256.rs
+index 1d63d569..2acc58a4 100644
+--- a/keccak-air/examples/prove_baby_bear_sha256.rs
++++ b/keccak-air/examples/prove_baby_bear_sha256.rs
+@@ -25,6 +25,22 @@ type Dft = p3_dft::Radix2Bowers;
+ 
+ const NUM_HASHES: usize = 1_365;
+ 
++/// `--num-hashes N` or `--num-hashes=N` (default NUM_HASHES).
++fn num_hashes_from_args() -> usize {
++    let args: Vec<String> = std::env::args().collect();
++    let mut i = 1;
++    while i < args.len() {
++        if let Some(v) = args[i].strip_prefix("--num-hashes=") {
++            return v.parse().expect("--num-hashes expects an integer");
++        }
++        if args[i] == "--num-hashes" {
++            return args.get(i + 1).expect("--num-hashes needs a value").parse().expect("--num-hashes expects an integer");
++        }
++        i += 1;
++    }
++    NUM_HASHES
++}
++
+ fn main() -> Result<(), impl Debug> {
+     let env_filter = EnvFilter::builder()
+         .with_default_directive(LevelFilter::INFO.into())
+@@ -59,9 +75,10 @@ fn main() -> Result<(), impl Debug> {
+ 
+     let fri_params = FriParameters::new_benchmark(challenge_mmcs);
+ 
++    let num_hashes = num_hashes_from_args();
++    let log_blowup = fri_params.log_blowup;
+     let mut rng = SmallRng::seed_from_u64(1);
+-    let inputs = (0..NUM_HASHES).map(|_| rng.random()).collect::<Vec<_>>();
+-    let trace = generate_trace_rows::<Val>(inputs, fri_params.log_blowup);
++    let inputs = (0..num_hashes).map(|_| rng.random()).collect::<Vec<_>>();
+ 
+     type Pcs = TwoAdicFriPcs<Val, Dft, ValMmcs, ChallengeMmcs>;
+     let pcs = Pcs::new(dft, val_mmcs, fri_params);
+@@ -69,6 +86,18 @@ fn main() -> Result<(), impl Debug> {
+     type MyConfig = StarkConfig<Pcs, Challenge, Challenger>;
+     let config = MyConfig::new(pcs, challenger);
+ 
++    // timed interval: trace generation + proof generation (setup and inputs excluded)
++    let t0 = std::time::Instant::now();
++    let trace = generate_trace_rows::<Val>(inputs, log_blowup);
++    let t1 = std::time::Instant::now();
+     let proof = prove(&config, &KeccakAir {}, trace, &[]);
+-    verify(&config, &KeccakAir {}, &proof, &[])
++    let t2 = std::time::Instant::now();
++    let res = verify(&config, &KeccakAir {}, &proof, &[]);
++    let t3 = std::time::Instant::now();
++    println!("num_hashes: {num_hashes}");
++    println!("trace: {:.6} s", (t1 - t0).as_secs_f64());
++    println!("prove: {:.6} s", (t2 - t1).as_secs_f64());
++    println!("trace+prove: {:.6} s", (t2 - t0).as_secs_f64());
++    println!("verify: {:.6} s", (t3 - t2).as_secs_f64());
++    res
+ }

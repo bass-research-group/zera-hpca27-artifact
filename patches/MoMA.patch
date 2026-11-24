@@ -1,0 +1,60 @@
+diff --git a/cuda/breakdown.gi b/cuda/breakdown.gi
+index fc3a971..642074b 100644
+--- a/cuda/breakdown.gi
++++ b/cuda/breakdown.gi
+@@ -27,5 +27,28 @@ NewRulesFor(NTT, rec(
+                                ),
+ 
+         apply := (nt, C, cnt) -> C[1]
++    ),
++
++    # Iterative DIF radix-2 CT with Zera/ntt.py twiddle indexing, SIMT-tagged for CUDA.
++    NTT_CT_CUDA := rec(
++        forTransposition := false,
++        minSize          := 4,
++        applicable       := (self, nt) >> nt.hasTags()
++                                          and nt.params[1] >= self.minSize
++                                          and nt.params[1] = 2^LogInt(nt.params[1], 2),
++        apply := (nt, C, cnt) -> C[1],
++        children := (self, nt) >> let(
++            N := nt.params[1],
++            tags := nt.getTags(),
++            j := var.fresh_t("j", TInt),
++            [[
++                TICompose(j, LogInt(N, 2),
++                    TCompose([
++                        TTensorI(NTT(2, nt.params[2]), N/2, APar, AVec),
++                        TDiag(iTwIntModKL(nt.params[1], nt.params[1]/bin_shl(1, j), nt.params[1]/bin_shl(1, j+1), nt.params[2]))
++                    ])
++                ).withTags(tags)
++            ]]
++        )
+     )
+ ));
+diff --git a/sigmaspl.gi b/sigmaspl.gi
+index f3c732d..e79f1ef 100644
+--- a/sigmaspl.gi
++++ b/sigmaspl.gi
+@@ -172,6 +172,22 @@ Class(iTwIntModKL, DiagFunc, rec(
+     domain := self >> self.params[1] # need to be [1] to make the dimension align
+ ));
+ 
++# DIF Cooley–Tukey (matches Zera ntt_ct_* / ntt.py):
++# stage j: groups of size 2*dist, dist = N/2^{j+1}, ngrp = 2^j
++# twiddle tw[ngrp + g] on the upper half of each group.
++Class(iTwIntModCT, DiagFunc, rec(
++    checkParams := (self, params) >> Checked(Length(params) = 4, params),
++    lambda := self >>
++        let(
++            mn := self.params[1],
++            i := Ind(mn),
++            Lambda(i, cond(eq(idiv(i, self.params[1]/2), V(0)), V(1),
++                           nth(self.params[4].twiddles, self.params[3] + imod(i, self.params[3]))))
++        ),
++    range := self >> _T_IntMod(self.params[1]),
++    domain := self >> self.params[1]
++));
++
+ # N, n, g, p
+ # n -> N, i -> g^i mod p
+ # Exactly the same as iTwIntMod

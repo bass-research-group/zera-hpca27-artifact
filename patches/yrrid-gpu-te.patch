@@ -1,0 +1,145 @@
+diff --git a/yrrid-gpu-msm/MSMBatch.cu b/yrrid-gpu-msm/MSMBatch.cu
+index 7ba3a10..083e333 100644
+--- a/yrrid-gpu-msm/MSMBatch.cu
++++ b/yrrid-gpu-msm/MSMBatch.cu
+@@ -48,7 +48,7 @@ Author(s):  Niall Emmart
+  ********************************************************************************************/
+ 
+ typedef MSMRunner<BLS12377G1, ACCUMULATION_TWISTED_EDWARDS_XY, 23, 6, 2, true> Best377;
+-typedef MSMRunner<BLS12381G1, ACCUMULATION_EXTENDED_JACOBIAN_ML, 22, 5, 2, true> Best381;
++typedef MSMRunner<BLS12381G1, ACCUMULATION_EXTENDED_JACOBIAN_ML, 22, 5, 2, false> Best381;
+ 
+ class MSMBatch {
+   public:
+diff --git a/yrrid-gpu-msm/Main.cu b/yrrid-gpu-msm/Main.cu
+index 4554771..0e551ab 100644
+--- a/yrrid-gpu-msm/Main.cu
++++ b/yrrid-gpu-msm/Main.cu
+@@ -10,9 +10,6 @@ Author(s):  Niall Emmart
+ 
+ #include "MSMBatch.cu"
+ 
+-#define SIZE (1<<24)
+-#define BATCHES 4
+-
+ uint32_t randomWord() {
+   uint32_t r=rand() & 0xFFFF;
+ 
+@@ -24,26 +21,15 @@ void randomWords(uint32_t* data, uint32_t count) {
+     data[i]=randomWord();
+ }
+ 
+-void dumpScalarsToFile(const char* name, uint32_t* scalars, uint32_t scalarCount) {
+-  FILE *file=fopen(name, "w");
+-
+-  for(int i=0;i<scalarCount;i++) {
+-    for(int j=7;j>=0;j--)
+-      fprintf(file, "%08X", scalars[i*8+j]);
+-    fprintf(file, "\n");
+-  }
+-  fclose(file);
+-}
+-
+-void* createRandomPoints(void* context, uint32_t* secret) {
++void* createRandomPoints(void* context, uint32_t* secret, uint32_t size) {
+   MSMBatch* batch=(MSMBatch*)context;
+   void*     gpuPointMemory;
+   void*     cpuPointMemory;
+   
+-  cpuPointMemory=malloc(SIZE*96);
+-  CUDA_CHECK(cudaMalloc(&gpuPointMemory, SIZE*96));
+-  batch->runPointGeneration(0, gpuPointMemory, secret, SIZE);
+-  CUDA_CHECK(cudaMemcpy(cpuPointMemory, gpuPointMemory, SIZE*96, cudaMemcpyDeviceToHost));
++  cpuPointMemory=malloc((size_t)size*96);
++  CUDA_CHECK(cudaMalloc(&gpuPointMemory, (size_t)size*96));
++  batch->runPointGeneration(0, gpuPointMemory, secret, size);
++  CUDA_CHECK(cudaMemcpy(cpuPointMemory, gpuPointMemory, (size_t)size*96, cudaMemcpyDeviceToHost));
+   CUDA_CHECK(cudaFree(gpuPointMemory));
+   return cpuPointMemory;    
+ }
+@@ -72,45 +58,62 @@ int main(int argc, char** argv) {
+   void*     context;
+   uint32_t* secret;
+   uint32_t* scalars;
+-  uint32_t* scalarSet[BATCHES];
+   void*     points;
+-  uint32_t  curve=377;
+-  uint32_t  results[12*2*BATCHES];
++  uint32_t  curve=381;
++  uint32_t  log_n=18;
++  uint32_t  batches=1;
++  uint32_t  trials=3;
++  uint32_t  size;
+   uint32_t  top;
+ 
+-  if(argc>=2)
+-    curve=atoi(argv[1]);
++  if(argc>=2) curve=atoi(argv[1]);
++  if(argc>=3) log_n=atoi(argv[2]);
++  if(argc>=4) batches=atoi(argv[3]);
++  if(argc>=5) trials=atoi(argv[4]);
++  size=1u<<log_n;
++  if(batches<1 || batches>4) {
++    fprintf(stderr, "batches must be 1..4\n");
++    return 1;
++  }
++
++  uint32_t* scalarSet[4];
++  uint32_t  results[12*2*4];
+ 
+-  context=createContext(curve, BATCHES, SIZE);
++  printf("[yrrid] curve=%u n=2^%u=%u batches=%u trials=%u\n", curve, log_n, size, batches, trials);
++  context=createContext(curve, batches, size);
+ 
+-  secret=(uint32_t*)malloc(SIZE*32ul);
+-  scalars=(uint32_t*)malloc(SIZE*32ul*BATCHES);
+-  for(int i=0;i<BATCHES;i++) 
+-    scalarSet[i]=scalars+SIZE*8*i;
++  secret=(uint32_t*)malloc((size_t)size*32ul);
++  scalars=(uint32_t*)malloc((size_t)size*32ul*batches);
++  for(uint32_t i=0;i<batches;i++)
++    scalarSet[i]=scalars+size*8*i;
+ 
+   printf("Creating random scalars\n");
+-  randomWords(scalars, SIZE*8*BATCHES);
++  randomWords(scalars, size*8*batches);
+ 
+   top=(curve==377) ? 0x12AB655E : 0x73EDA753;
+-  for(int i=0;i<SIZE*BATCHES;i++) 
++  for(uint32_t i=0;i<size*batches;i++)
+     scalars[i*8+7]=scalars[i*8+7] % top;
+ 
+   printf("Creating random points\n");
+-  points=createRandomPoints(context, secret);
++  points=createRandomPoints(context, secret, size);
+ 
+-  dumpHex256("scalars.hex", scalars, SIZE*4);
+-  dumpHex256("secrets.hex", secret, SIZE);
++  preprocessPoints(context, points, size);
+ 
+-  preprocessPoints(context, points, SIZE);
++  processBatches(context, results, (void**)scalarSet, batches, size);
++  printf("warmup done\n");
+ 
+-for(int i=0;i<10;i++) {
+-uint64_t timer=-clockMS();
+-  processBatches(context, results, (void**)scalarSet, BATCHES, SIZE);
+-timer+=clockMS();
+-printf("Run time: %ld ms\n", timer);
+-}
++  uint64_t timer=0;
++  for(uint32_t i=0;i<trials;i++) {
++    uint64_t t=-clockMS();
++    processBatches(context, results, (void**)scalarSet, batches, size);
++    t+=clockMS();
++    timer+=t;
++    printf("Run time: %lu ms\n", (unsigned long)t);
++  }
++  double ms = (double)timer / trials;
++  printf("yrrid,%u,%u,%.6f,%.6f\n", log_n, batches, ms, ms / batches);
+ 
+-  for(int i=0;i<BATCHES*2;i++) {
++  for(uint32_t i=0;i<batches*2;i++) {
+     for(int j=11;j>=0;j--)
+       printf("%08X", results[i*12+j]);
+     printf("\n");

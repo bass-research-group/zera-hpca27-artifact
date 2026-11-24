@@ -1,0 +1,16 @@
+diff --git a/poc/msm-cuda/Cargo.toml b/poc/msm-cuda/Cargo.toml
+index 7e44e04..81c049b 100644
+--- a/poc/msm-cuda/Cargo.toml
++++ b/poc/msm-cuda/Cargo.toml
+@@ -43,3 +43,11 @@ criterion = { version = "0.3", features = [ "html_reports" ] }
+ [[bench]]
+ name = "msm"
+ harness = false
++
++[[bin]]
++name = "sppark_msm_bench"
++path = "src/bin/sppark_msm_bench.rs"
++
++[[bin]]
++name = "sppark_msm_bls381"
++path = "src/bin/sppark_msm_bls381.rs"

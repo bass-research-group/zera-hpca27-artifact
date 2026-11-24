@@ -1,0 +1,43 @@
+diff --git a/native/depends/blst b/native/depends/blst
+index 6f3136f..4f72b30 160000
+--- a/native/depends/blst
++++ b/native/depends/blst
+@@ -1 +1 @@
+-Subproject commit 6f3136ffb636974166a93f2f25436854fe8d10ff
++Subproject commit 4f72b303888fd02d402a786eeb3d35ac38263ac2-dirty
+diff --git a/native/merkle/merkle.cu b/native/merkle/merkle.cu
+index 1aba2de..c50cdd9 100644
+--- a/native/merkle/merkle.cu
++++ b/native/merkle/merkle.cu
+@@ -13,6 +13,7 @@
+ #include "poseidon/poseidon_bn128.hpp"
+ #include "keccak/keccak.hpp"
+ #include "monolith/monolith.hpp"
++#include "merkle/blake3_hasher.hpp"
+ 
+ // 64 threads per block achives the best performance
+ #define TPB 64
+@@ -274,6 +275,9 @@ void fill_digests_buf_linear_gpu_with_gpu_ptr(
+     case HashMonolith:
+         fill_digests_buf_linear_gpu_with_gpu_ptr_template<MonolithHasher>(digests_buf_gpu_ptr, cap_buf_gpu_ptr, leaves_buf_gpu_ptr, digests_buf_size, cap_buf_size, leaves_buf_size, leaf_size, cap_height, gpu_id);
+         break;
++    case HashBlake3:
++        fill_digests_buf_linear_gpu_with_gpu_ptr_template<Blake3Hasher>(digests_buf_gpu_ptr, cap_buf_gpu_ptr, leaves_buf_gpu_ptr, digests_buf_size, cap_buf_size, leaves_buf_size, leaf_size, cap_height, gpu_id);
++        break;
+     default:
+         break;
+     }
+diff --git a/native/merkle/merkle.h b/native/merkle/merkle.h
+index 2ea07ca..5237816 100644
+--- a/native/merkle/merkle.h
++++ b/native/merkle/merkle.h
+@@ -24,7 +24,8 @@ enum HashType
+     HashKeccak = 1,
+     HashPoseidonBN128 = 2,
+     HashPoseidon2 = 3,
+-    HashMonolith = 4
++    HashMonolith = 4,
++    HashBlake3 = 5
+ };
+ 
+ EXTERNC void fill_digests_buf_linear_gpu_with_gpu_ptr(

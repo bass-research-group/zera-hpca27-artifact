@@ -1,0 +1,36 @@
+# Build outputs
+/build/
+
+# C/C++ compilation artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.d
+
+# Coverage and profiling outputs
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
+# CMake-generated files, if used locally
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+
+# Editor and OS metadata
+.clangd/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

@@ -1,0 +1,56 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d09d46c..8cee27c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ cmake_minimum_required(VERSION 3.20)
+ project(cpp-msm)
++include(CheckCXXCompilerFlag)
+ 
+ set(CMAKE_CXX_STANDARD 20)
+ set(CMAKE_CUDA_STANDARD 20)
+@@ -9,8 +10,8 @@ set(CMAKE_C_STANDARD 11)
+ option(BUILD_WITH_CILK "Build with Cilk" ON)
+ option(BUILD_WITH_CILKSAN "Build with Cilk sanitizer" OFF)
+ option(BUILD_WITH_CILKSCALE "Build with Cilk scale" OFF)
+-option(BUILD_WITH_CUDA "Build with CUDA" ON)
+-option(BUILD_WITH_KITSUNE "Build with Kitsune" OFF)
++option(BUILD_WITH_CUDA "Build with CUDA" OFF)
++option(BUILD_WITH_KITSUNE "Build with Kitsune" ON)
+ 
+ include(cmake/CPM.cmake)
+ 
+@@ -70,15 +71,30 @@ endif()
+ 
+ if(BUILD_WITH_CILK)
+     message(STATUS "Building with Cilk")
++    set(HAS_OPENCILK FALSE)
+ 
+     if(NOT BUILD_WITH_KITSUNE)
+         # When building with Kitsune, the compiler pipeline takes care of
+         # everything and this flag only adds trouble.
+-        target_compile_options(cpp-msm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fopencilk>)
+-        target_link_options(cpp-msm PRIVATE -fopencilk)
++        check_cxx_compiler_flag("-fopencilk" COMPILER_SUPPORTS_FOPENCILK)
++        if(COMPILER_SUPPORTS_FOPENCILK)
++            target_compile_options(cpp-msm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fopencilk>)
++            target_link_options(cpp-msm PRIVATE -fopencilk)
++            set(HAS_OPENCILK TRUE)
++        else()
++            message(WARNING "Compiler does not support -fopencilk; building without OpenCilk flags")
++        endif()
++    else()
++        set(HAS_OPENCILK TRUE)
+     endif()
+ 
+-    target_compile_options(cpp-msm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-DCILK_ENABLED -Rpass-analysis=loop-spawning-ti -Rpass-analysis=loop-spawning>)
++    if(HAS_OPENCILK)
++        target_compile_options(cpp-msm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-DCILK_ENABLED>)
++        check_cxx_compiler_flag("-Rpass-analysis=loop-spawning-ti" COMPILER_SUPPORTS_RPASS_LOOP_SPAWNING_TI)
++        if(COMPILER_SUPPORTS_RPASS_LOOP_SPAWNING_TI)
++            target_compile_options(cpp-msm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Rpass-analysis=loop-spawning-ti -Rpass-analysis=loop-spawning>)
++        endif()
++    endif()
+ 
+     if(BUILD_WITH_CILKSAN)
+         message(STATUS "Building with Cilk sanitizer")

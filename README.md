@@ -18,6 +18,23 @@ Intel Core Ultra 7 265F (20 cores) and CUDA 12.9.
 | `reference-results/` | Raw logs from the paper's runs, where we have them |
 | `scripts/` | Setup: baselines and patches, the ICICLE build, the MSM inputs |
 
+## Full reproduction: every table and figure
+
+`REPRODUCE-ALL.md` describes a second set of scripts that regenerates every
+measured table and figure in the paper, including the end-to-end Shockwave,
+Orion and Plonky3 figures, the sumcheck, NTT-ablation, hardware-utilization
+and memory-optimization figures, and the columns of Tables VII–IX marked
+*missing* below (cuZK/bellperson/Zera BLS12-381 NTT, Zera Goldilocks NTT,
+Zera Poseidon CPU, Yrrid GPU MSM, Zera WS GPU/CPU MSM).
+
+```bash
+./run_all.sh                      # all experiments, then plots and run/paper ratios
+./run_all.sh tab_ntt fig_memory   # a subset; see experiments/
+```
+
+Its experiments live in `experiments/`, sources in `src/`, recorded paper values
+in `results/expected/`, and the configuration in `env.sh`.
+
 ## Reproducing Tables VII, VIII and IX
 
 ### 1. Requirements
