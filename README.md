@@ -28,6 +28,7 @@ and memory-optimization figures, and the columns of Tables VII–IX marked
 Zera Poseidon CPU, Yrrid GPU MSM, Zera WS GPU/CPU MSM).
 
 ```bash
+scripts/setup_full.sh             # baselines (from baselines/), ICICLE, MSM inputs
 ./run_all.sh                      # all experiments, then plots and run/paper ratios
 ./run_all.sh tab_ntt fig_memory   # a subset; see experiments/
 ```

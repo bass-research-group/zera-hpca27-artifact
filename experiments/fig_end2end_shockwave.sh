@@ -13,7 +13,7 @@
 #                        "introduce SPARTAN_N env var", 2025-04-09; lcpc submodule 02900c1),
 #                        profiler `snark` built with --features "profile multicore";
 #                        rust-serial = RAYON_NUM_THREADS=1 (as benchmark.py). Fetched by
-#                        scripts/fetch_third_party.sh shockwave-rs.
+#                        scripts/setup_full.sh.
 # The paper's table took the MINIMUM over 10 runs (plot.ipynb: groupby("n").min());
 # both min and mean are written. Source commits used for the paper:
 #   Shockwave 3d53704d/8559d1a5/f420e48a (src/shockwave is 6d6471d, the next commit)

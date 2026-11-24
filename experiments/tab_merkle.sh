@@ -38,7 +38,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   "$OPENCILK_ROOT/bin/clang++" -O3 -fopencilk -std=c++20 -DNDEBUG -I"$ZERA_INC" -I"$SRC" -I"$ZEK" \
     zera_merkle_poseidon_bn128.cpp -o "$B/zera_merkle_poseidon_cpu"
   log "build: Zeknox Poseidon Merkle (GPU / CPU)"
-  [ -f "$ZEK/build/libzeknox.a" ] || die "build Zeknox first: scripts/build_baselines.sh zeknox"
+  [ -f "$ZEK/build/libzeknox.a" ] || die "run scripts/setup_full.sh first (builds Zeknox)"
   "$NVCC" -O3 -std=c++17 -I"$ZEK" zeknox_merkle_poseidon_bn128.cu -L"$ZEK/build" -lzeknox \
     -Xcompiler -fopenmp -o "$B/zeknox_merkle_poseidon_gpu"
   g++ -O3 -fopenmp -std=c++17 -DNDEBUG -I"$ZEK" \

@@ -19,3 +19,13 @@
 [submodule "baselines/yrrid-wasm-twisted-edwards"]
 	path = baselines/yrrid-wasm-twisted-edwards
 	url = https://github.com/yrrid/submission-wasm-twisted-edwards.git
+[submodule "baselines/Plonky3"]
+	path = baselines/Plonky3
+	url = https://github.com/Plonky3/Plonky3.git
+[submodule "baselines/shockwave-rs"]
+	path = baselines/shockwave-rs
+	url = https://github.com/ma-chengyuan/Spartan.git
+	branch = shockwave-bn254
+[submodule "baselines/icicle-snark"]
+	path = baselines/icicle-snark
+	url = https://github.com/ingonyama-zk/icicle-snark.git

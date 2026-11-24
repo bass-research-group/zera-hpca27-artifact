@@ -181,7 +181,7 @@ index 94d8a60..1f687bd 100644
              nvcc.include(include);
          }
 +        if cfg!(feature = "bls12_381") {
-+            nvcc.include("/home/mrowkam/zera-icicle-benchmarks/third_party/sppark");
++            nvcc.include(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../sppark"));
 +        }
          nvcc.file("msm/msm.cu").compile("blst_cuda_msm");
  

@@ -5,7 +5,7 @@
 #   kitsune          : Kitsune CUDA lowering + naive-atomics ablation patch
 #   kitsune-ntt      : Kitsune with the two-level/TLP NTT lowering
 # Requires: cmake >= 3.20, ninja, a host clang/gcc, CUDA 12.9.
-# Run scripts/fetch_third_party.sh opencilk kitsune-cma kitsune-ntt first.
+# Run scripts/fetch_compilers.sh first.
 # Not needed on nezha (env.nezha.sh points at the existing builds).
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"

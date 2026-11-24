@@ -19,10 +19,25 @@
 
 ## Quick start
 
-On **nezha** everything is prebuilt. `env.sh` sources `env.nezha.sh` automatically.
+Set up the baselines and inputs (any machine, nezha included):
 
 ```sh
+scripts/setup_full.sh             # submodules, patched baseline checkouts in deps/third_party,
+                                  # ICICLE (BN254, BLS12-377, BLS12-381) and Zeknox builds,
+                                  # MSM inputs (generated) and cpp-msm inputs (Git LFS, ~2 GB)
 python3 -m venv .venv && .venv/bin/pip install pandas matplotlib numpy
+```
+
+`setup_full.sh` uses the same `baselines/` submodules as the Tables VII-IX harness
+but never modifies them: each patched baseline is a git worktree at the commit in
+`third_party/versions.lock`, with `patches/<name>.patch` and `patches/<name>-files/`
+applied. `CPP_MSM_SRC=/path/to/cpp-msm` copies the cpp-msm inputs from an existing
+checkout instead of downloading them.
+
+On **nezha** the Zera compilers are prebuilt; `env.sh` sources `env.nezha.sh`
+automatically. Then:
+
+```sh
 ./run_quick.sh                    # kick-the-tires: all experiments, small sizes  -> results/quick/
 ./run_all.sh                      # full reproduction                            -> results/run/
 ./run_all.sh tab_ntt fig_sumcheck # selected experiments
@@ -30,12 +45,11 @@ python3 -m venv .venv && .venv/bin/pip install pandas matplotlib numpy
 .venv/bin/python scripts/make_tables.py compare results/run  # run / paper ratios
 ```
 
-On a new machine:
+On a new machine, also build the Zera compilers (not yet verified, see Open items):
 
 ```sh
-scripts/fetch_third_party.sh      # clone every pinned dependency, apply patches/ (+ *-files/ harnesses)
+scripts/fetch_compilers.sh        # OpenCilk + 2 Kitsune sources at the pinned commits
 scripts/build_compilers.sh        # OpenCilk + 2 Kitsune builds (hours)
-scripts/build_baselines.sh        # ICICLE libs, Zeknox, blst, cuZK
 ```
 
 `run_all.sh` runs every experiment, then plots (`figures/`), writes the run/paper
@@ -60,7 +74,9 @@ src/orion/standalone/   Orion: C++ vanilla (orion_gkr.cpp), Zera CPU (zera_gkr_c
                         Zera GPU (zera_gkr_gpu.cpp)
 src/plonky3/            Plonky3 C++ translation (MMRROOO/zera-plonky3 @ b4c045b)
 src/cpp-msm/            twisted-Edwards CPU MSM (ma-chengyuan/cpp-msm @ 05f4194 + local patch)
-third_party/versions.lock   pinned commits of compilers, baselines and Rust references
+src/kernels/msm/inputs/ generator / converter for the shared MSM inputs
+baselines/              submodules (shared with the Tables VII-IX harness)
+third_party/versions.lock   pinned commits of compilers and patched baselines
 patches/                local changes on top of those commits (+ *-files/: added harnesses)
 ```
 
@@ -174,10 +190,8 @@ Recovered or confirmed sources, so each result has a script that produces it:
 
 ## Open items
 
-1. **Self-contained build.** On nezha, `env.nezha.sh` points outside the artifact to
-   `~/kitsune`, `~/kitsune_mario`, `~/opencilk-project`, `~/icicle` and
-   `~/zera-icicle-benchmarks/{third_party,include,msm,cpp-msm}`, and to an external
-   Shockwave Kitsune build. The MSM harnesses include `msm/bls37{7,81}_msm_io.rs` from
-   there too. These must become fetchable and buildable from the artifact, then tested on a
-   clean machine.
+1. **Zera compilers.** Baselines and inputs now come from the artifact
+   (`scripts/setup_full.sh`). The compilers do not yet: on nezha, `env.nezha.sh` points
+   at `~/kitsune`, `~/kitsune_mario`, `~/opencilk-project` and an external Kitsune build
+   (Shockwave and Orion Zera-GPU), and `scripts/build_compilers.sh` is unverified.
 2. Sumcheck **serial** series: not regenerated yet.

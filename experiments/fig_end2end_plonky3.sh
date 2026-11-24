@@ -4,7 +4,7 @@
 #   cpp_serial / cpp_parallel (20 workers) : C++ translation (OpenCilk)
 #   cpp_gpu                                : Zera-GPU (Kitsune LDE + OpenCilk rest)
 #   rust_serial / rust_parallel            : upstream Plonky3 @ c838a4cd + patches/Plonky3.patch
-#       (--num-hashes, trace/prove timers); fetched by scripts/fetch_third_party.sh Plonky3,
+#       (--num-hashes, trace/prove timers); set up by scripts/setup_full.sh,
 #       built with rustc 1.95 (PLONKY3_RS / PLONKY3_RUST_TOOLCHAIN in env.sh)
 # Output: $RESULTS/fig_end2end_plonky3.csv (same columns as the 2026-07-30 report)
 set -euo pipefail

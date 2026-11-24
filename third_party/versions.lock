@@ -1,19 +1,31 @@
-# name url commit
-icicle https://github.com/ingonyama-zk/icicle.git 625532a624e5aaa6e9d31a1c92587f1fcc30dc76
-icicle-snark https://github.com/ingonyama-zk/icicle-snark.git bf00385db19087a8a3f6d754b43b006254b1b465
-blst https://github.com/supranational/blst.git 4f72b303888fd02d402a786eeb3d35ac38263ac2
-cuZK https://github.com/speakspeak/cuZK.git 88e3295cada379abe06240df23ec6c9fc0f648b2
-MoMA https://github.com/naifeng/MoMA.git bda7b8b85122101aaf1ab4de0225793a4db88c9d
-sppark https://github.com/supranational/sppark.git 9e5c7951d4ff4992f78af26f48d3c9230b8c4136
-yrrid-gpu-te https://github.com/yrrid/zprize-2023-uniform-scalars.git 7ee6917acdde573c463687d26ddd9f5bce2f4118
-yrrid-msm-gpu https://github.com/yrrid/submission-msm-gpu.git cfbe98d42480ccfd83eb190ca75df0f61f2f8916
-yrrid-wasm-te https://github.com/yrrid/submission-wasm-twisted-edwards.git b7249b92d4c1d1934c9f3712ea5899d4266b916b
-zeknox https://github.com/okx/zeknox.git 0ff6aeed66007b010f4c52119f81408635648bfb
-kitsune-cma https://github.com/ma-chengyuan/kitsune.git 049800bad40e785ef5f85cd9aea6a940caf122d6
-kitsune-ntt https://github.com/MMRROOO/kitsune.git 85ae825fa6698c6f479620a64e951edcdb4d22aa
-opencilk https://github.com/ma-chengyuan/opencilk-project.git b644df12986682b8dda843542a65839916798245
-cpp-msm https://github.com/ma-chengyuan/cpp-msm.git 05f4194697532fb2da88212ee9255a5791a4a546
+# Pinned sources for the full-reproduction scripts.
+# name  kind  url  commit
+#
+# kind=baseline: checked out by scripts/setup_full.sh as a git worktree of the
+#   matching baselines/ submodule (blst: of baselines/zeknox/native/depends/blst)
+#   under $THIRD_PARTY/<name>, then patches/<name>.patch and patches/<name>-files/
+#   are applied. The submodule commits of baselines/sppark and baselines/zeknox
+#   are these commits plus benchmark-only commits, so these commits are in their
+#   history.
+# kind=compiler: fetched by scripts/fetch_compilers.sh, built by
+#   scripts/build_compilers.sh.
+#
+# Used unpatched, straight from the submodule: baselines/icicle (625532a).
+# cpp-msm (ma-chengyuan/cpp-msm @ 05f4194 +
+# patches/cpp-msm-local.patch) is vendored in src/cpp-msm.
+
+blst          baseline https://github.com/supranational/blst.git             4f72b303888fd02d402a786eeb3d35ac38263ac2
+cuZK          baseline https://github.com/speakspeak/cuZK.git                88e3295cada379abe06240df23ec6c9fc0f648b2
+sppark        baseline https://github.com/supranational/sppark.git           9e5c7951d4ff4992f78af26f48d3c9230b8c4136
+zeknox        baseline https://github.com/okx/zeknox.git                     0ff6aeed66007b010f4c52119f81408635648bfb
+yrrid-msm-gpu baseline https://github.com/yrrid/submission-msm-gpu.git       cfbe98d42480ccfd83eb190ca75df0f61f2f8916
+# ICICLE headers for the Zera NTT kernels (patches/icicle-snark.patch: header fixes for Kitsune clang)
+icicle-snark  baseline https://github.com/ingonyama-zk/icicle-snark.git      bf00385db19087a8a3f6d754b43b006254b1b465
 # Rust Plonky3 baseline (Fig. perf-end2end (c)); patches/Plonky3.patch adds --num-hashes and phase timers
-Plonky3 https://github.com/Plonky3/Plonky3.git c838a4cd116d1feb7a9e0d7ac54f5672a97235f4
+Plonky3       baseline https://github.com/Plonky3/Plonky3.git                c838a4cd116d1feb7a9e0d7ac54f5672a97235f4
 # Rust Shockwave reference (Fig. perf-end2end (a) rust / rust-serial); lcpc submodule @ 02900c1
-shockwave-rs https://github.com/ma-chengyuan/Spartan.git e8f90218bbad82f6a784a66b71612c660016ff8c
+shockwave-rs  baseline https://github.com/ma-chengyuan/Spartan.git           e8f90218bbad82f6a784a66b71612c660016ff8c
+
+kitsune-cma   compiler https://github.com/ma-chengyuan/kitsune.git           049800bad40e785ef5f85cd9aea6a940caf122d6
+kitsune-ntt   compiler https://github.com/MMRROOO/kitsune.git                85ae825fa6698c6f479620a64e951edcdb4d22aa
+opencilk      compiler https://github.com/ma-chengyuan/opencilk-project.git  b644df12986682b8dda843542a65839916798245

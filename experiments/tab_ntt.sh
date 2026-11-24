@@ -70,7 +70,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   sppark_cc sppark_ntt_bls381
   sppark_cc sppark_ntt_gl -DFEATURE_GOLDILOCKS
   log "build: Zeknox NTT (Goldilocks)"
-  [ -f "$ZEK/build/libzeknox.a" ] || die "build Zeknox first: scripts/build_baselines.sh zeknox"
+  [ -f "$ZEK/build/libzeknox.a" ] || die "run scripts/setup_full.sh first (builds Zeknox)"
   "$NVCC" -O2 -std=c++17 -arch="$ARCH" -I"$ZEK" -I"$ZERA_INC" "$SRC/zeknox_ntt_bench.cu" \
     -o zeknox_ntt_gl "$ZEK/build/libzeknox.a" -lcudart -lstdc++
   log "build: cuZK NTT (BLS12-381)"
