@@ -67,14 +67,15 @@ void run_benchmark(int num_leaves, int trials) {
 int main() {
 	icicle_load_backend_from_env_or_default();
 
-	Device device_cpu = {"CPU", 0};
 	Device device_gpu = {"CUDA", 0};
-	if (icicle_is_device_available("CUDA") != eIcicleError::SUCCESS) {
-		std::cout << "CUDA not available, using CPU only" << std::endl;
-		device_gpu = device_cpu;
+	Device active_device = {"", 0};
+	if (icicle_is_device_available(device_gpu) != eIcicleError::SUCCESS ||
+	    icicle_set_device(device_gpu) != eIcicleError::SUCCESS ||
+	    icicle_get_active_device(active_device) != eIcicleError::SUCCESS ||
+	    active_device != device_gpu) {
+		std::cerr << "CUDA not available" << std::endl;
+		return 1;
 	}
-
-	icicle_set_device(device_gpu);
 	int sizes[] = {1 << 20};
     int trials = 1;
 

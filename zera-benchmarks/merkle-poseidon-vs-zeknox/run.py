@@ -13,6 +13,11 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+CUDA_HOME = Path(os.environ.get("CUDA_HOME", "/usr/local/cuda-12.9"))
+ZERA_PREFIX = Path(os.environ.get("ZERA_PREFIX", Path(os.environ.get("ZERA_DEPS", ROOT / "deps")) / "zera"))
+ZEKNOX_ROOT = Path(os.environ.get("ZEKNOX_ROOT", ROOT / "baselines" / "zeknox"))
+ZERA_BENCHMARKS = Path(os.environ.get("ZERA_BENCHMARKS", ROOT / "zera-benchmarks"))
 OUT = HERE / "results"
 OUT.mkdir(exist_ok=True)
 ENV = os.environ.copy()
@@ -44,14 +49,11 @@ metadata = {
     "platform": platform.platform(),
     "cpu": command(["lscpu"]),
     "gpu": command(["nvidia-smi", "-q"]),
-    "nvcc": command(["/usr/local/cuda-12.9/bin/nvcc", "--version"]),
+    "nvcc": command([str(CUDA_HOME / "bin" / "nvcc"), "--version"]),
     "g++": command(["g++", "--version"]),
-    "opencilk_version": command(["/home/ubuntu/opencilk-project/build/bin/clang++", "--version"]),
-    "kitsune_version": command(["/home/ubuntu/kitsune/build/bin/clang++", "--version"]),
-    "zeknox": git_state(HERE.parent.parent / "zeknox"),
-    "zera": git_state(HERE.parent.parent / "zera-icicle-benchmarks-pub"),
-    "kitsune": git_state(Path("/home/ubuntu/kitsune")),
-    "opencilk": git_state(Path("/home/ubuntu/opencilk-project")),
+    "zera_version": command([str(ZERA_PREFIX / "bin" / "clang++"), "--version"]),
+    "zeknox": git_state(ZEKNOX_ROOT),
+    "zera": git_state(ZERA_BENCHMARKS),
     "runtime_environment": {k: v for k, v in ENV.items() if k.startswith(("KITCUDA", "KITRT", "CILK", "CUDA"))},
     "method": {"leaf_words": 8, "warmups_per_process": 5, "trials_per_process": 20,
                "processes_per_size_per_implementation": 3, "timer": "synchronized steady_clock wall time",

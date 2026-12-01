@@ -84,3 +84,6 @@ results/zera_gpu_best/
 __pycache__/
 /figures/*
 !/figures/expected/
+
+# cpp-msm CMake copies its reference executable beside the Yrrid sources.
+/src/cpp-msm/yrrid/yrrid_msm

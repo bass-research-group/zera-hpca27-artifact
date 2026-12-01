@@ -1,7 +1,6 @@
 # Prebuilt legacy Zera compilers on the evaluation machine (nezha.csail.mit.edu).
-# Sourced automatically by env.sh on host "nezha". Set ZERA_NO_HOST_ENV=1 to
-# ignore it and use ./deps instead. Baselines and inputs come from
-# scripts/setup_full.sh, as on any other machine.
+# Historical settings for manually comparing the original compilers. The artifact
+# experiments now obtain their toolchain from ZERA_PREFIX on every host.
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.9}"
 export ZERA_CC_ROOT="${ZERA_CC_ROOT:-/home/mrowkam/kitsune/build}"
 export ZERA_NTT_CC_ROOT="${ZERA_NTT_CC_ROOT:-/home/mrowkam/kitsune_mario/build}"

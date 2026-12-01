@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# OpenCilk clang++ using the Cilk runtime that matches its ABI (see env.sh,
-# OPENCILK_RT_DIR). Use as CMAKE_CXX_COMPILER / CXX for plain OpenCilk builds.
-if [ -z "${OPENCILK_RT_DIR:-}" ] || [ -z "${OPENCILK_ROOT:-}" ]; then
-  source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/env.sh" >/dev/null
-fi
-exec "$OPENCILK_ROOT/bin/clang++" --opencilk-resource-dir="$OPENCILK_RT_DIR" \
-  -Wl,-rpath,"$OPENCILK_RT_LIB" -Wno-unused-command-line-argument "$@"
+# Compatibility entry point for CMake configurations selecting OpenCilk via CXX.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+exec "${ZERA_PREFIX:-${ZERA_DEPS:-$root/deps}/zera}/bin/clang++" "$@"

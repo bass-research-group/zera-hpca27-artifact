@@ -11,7 +11,7 @@
 - Linux, cmake ≥ 3.20, ninja, python3 ≥ 3.10, git-lfs
 - Rust via rustup: rustc **1.95** for the Rust Plonky3 baseline
   (`rustup toolchain install 1.95`), stable for the other Rust harnesses
-- ~150 GB of disk to build the compilers from source (not needed on nezha)
+- Space for the compiler source, build, install and workload dependencies. The clean native compiler build on the reference host occupied about 6 GB including source and installed files.
 - **A quiet machine.** Timings need an otherwise idle GPU *and* CPU. Other jobs on the
   CPU slow down the CPU baselines and also the Zera-GPU host side (pinned to cores 0-5).
   `scripts/wait_quiet.sh [seconds] [max-load]` waits until there are no GPU processes and
@@ -24,7 +24,6 @@ Run these commands in Bash at the artifact repository root. This experiment buil
 Install a host C/C++ toolchain with C++20 libstdc++ headers, CMake and Ninja, Python 3.10+, Git, Linux `taskset`, and the CUDA 12.9 toolkit including the driver development library. The reference build used Ubuntu 24.04, host Clang 18, and LLD 19. Allow network access to GitHub for compiler, runtime and prover dependencies. The compiler install is the expensive step and is reusable across Shockwave experiments.
 
 ```bash
-export ZERA_NO_HOST_ENV=1
 export CC=clang-18 CXX=clang++-18 CUDA_HOME=/usr/local/cuda-12.9
 export JOBS=4                      # parallel compiler build jobs; tune for available RAM
 scripts/fetch_compilers.sh
@@ -43,6 +42,22 @@ Read `results/run/tab_shockwave_gpus.csv` for the measured column and `results/r
 
 Figure 4(a) uses a separate build of the same per-row Ligero prover. Its published Zera GPU series used a batched-NTT projection. A direct run of the figure script uses NTT deferred synchronization, six workers and a minimum over trials. At 2²¹ the plotted point is 0.7177 s. Table XI uses the preset with NTT deferred synchronization disabled, eight workers and a mean over trials. Its published RTX 5080 value at 2²¹ is 0.904 s. Figure 5 reads the Hyrax timer from the figure runs and Figure 8 reuses the Figure 4 binary for its memory ablations.
 
+## Check the other workloads
+
+Build the native compiler once as above, then prepare the benchmark dependencies. The bounded checks run on a CUDA GPU and compare results or verify proofs. They can be run on a shared machine. Use a quiet machine for the timing commands in the next section.
+
+```bash
+export CUDA_HOME=/usr/local/cuda-12.9
+export PATH="$CUDA_HOME/bin:$PATH"
+rustup toolchain install 1.95
+scripts/setup_full.sh --no-inputs
+scripts/verify_workloads.sh
+# Run one workload again:
+scripts/verify_workloads.sh merkle
+```
+
+The command accepts `orion`, `plonky3`, `ntt`, `merkle`, `sumcheck` and `msm`. It writes logs to `results/verify/`, exits on the first failing experiment, and leaves the timing CSVs in `results/run/` alone. It uses the same experiment scripts and compiler modes as the figure and table runs. The MSM correctness inputs are small and deterministic. The full Table IX timing run uses the larger inputs from `scripts/setup_full.sh`. The Plonky3 control uses the patched Rust checkout prepared during setup. GPU counter collection requires Nsight Compute and a separate profiling run.
+
 ## Quick start
 
 Set up the baselines and inputs (any machine, nezha included):
@@ -60,7 +75,7 @@ but never modifies them: each patched baseline is a git worktree at the commit i
 applied. `CPP_MSM_SRC=/path/to/cpp-msm` copies the cpp-msm inputs from an existing
 checkout instead of downloading them.
 
-Build the native Shockwave compiler as above. For the other experiments, **nezha** has prebuilt legacy compilers selected by `env.nezha.sh` when `ZERA_NO_HOST_ENV` is unset. Then run the experiments:
+Build the native compiler as above and select its install with `ZERA_PREFIX` if it is outside `deps/zera`. Then run the experiments:
 
 ```sh
 ./run_quick.sh                    # kick-the-tires: all experiments, small sizes  -> results/quick/
@@ -70,13 +85,6 @@ Build the native Shockwave compiler as above. For the other experiments, **nezha
 .venv/bin/python scripts/make_tables.py compare results/run  # run / paper ratios
 ```
 
-On a new machine, the other workloads also require the legacy compilers (see Open items):
-
-```sh
-scripts/fetch_compilers.sh legacy # OpenCilk + 2 Kitsune sources at the pinned commits
-scripts/build_compilers.sh legacy # OpenCilk + 2 Kitsune builds (hours)
-```
-
 `run_all.sh` runs every experiment, then plots (`figures/`), writes the run/paper
 comparison (`results/run/comparison.txt`) and LaTeX tables (`results/run/tables/`).
 A failing experiment is reported and the others continue.
@@ -84,14 +92,14 @@ A failing experiment is reported and the others continue.
 ## Layout
 
 ```
-env.sh / env.nezha.sh   all paths and knobs; experiments never hard-code paths
+env.sh                  compiler prefix, CUDA toolkit, benchmark inputs and results directories
 run_all.sh, run_quick.sh
 experiments/            one script per paper figure/table          -> results/run/*.csv
 plots/                  plots/<fig>.py <in.csv> <out-stem>
 scripts/                setup, make_tables.py (compare / latex), run_shockwave.py, wait_quiet.sh
 results/expected/       data behind the paper figures/tables (the reference for compare)
 figures/expected/       paper figures re-drawn from results/expected
-src/kernels/            NTT / MSM / Merkle / sumcheck kernels and baseline harnesses, ock++.py
+src/kernels/            NTT / MSM / Merkle / sumcheck kernels and baseline harnesses
   msm/                  Zera WS MSM: GPU (zera_msm_g1.cpp, zera_msm_bls381.cpp) and CPU (*_cpu.cpp)
   bellperson/{ntt,msm}  bellperson (ec-gpu-gen) harnesses
 src/shockwave/          Shockwave prover (6d6471d snapshot + native preset and f2f4556 source updates)
@@ -107,20 +115,15 @@ patches/                local changes on top of those commits (+ *-files/: added
 
 ## Toolchain
 
-| Component | Pinned source | Used for |
-|---|---|---|
-| Native Zera Clang 19.1.2 | ma-chengyuan/kitsune @ `fd534b8fc8dc` | Shockwave C++ builds: `-fzera` for mixed GPU/CPU, `-fopencilk` for CPU and handwritten CUDA controls |
-| OpenCilk 19.1.7 | ma-chengyuan/opencilk-project @ `b644df1` | frontend for code with Cilk reducers (via `ock++.py`), legacy Zera-CPU builds |
-| Kitsune (CMA) | ma-chengyuan/kitsune @ `049800b` + `patches/kitsune-cma-naive-atomics.patch` | CUDA lowering behind `ock++.py`: sumcheck, Merkle; Orion Zera-GPU fallback |
-| Kitsune (NTT) | MMRROOO/kitsune @ `85ae825` (= CMA + two-level GPU, TLP) | NTT kernels and GPU MSM, compiled directly with `clang++ -ftapir=cuda` |
-| Kitsune (legacy Orion GPU) | external build, `SHOCKWAVE_KITSUNE` / `SHOCKWAVE_OCK` in `env.nezha.sh` | Orion Zera-GPU. **Not yet part of the artifact.** |
-| CUDA | 12.9, PTX for `sm_80` JIT-compiled to `sm_120` | all GPU code |
+All Zera workloads use the same Clang 19.1.2 install, built from `ma-chengyuan/kitsune` at `fd534b8fc8dc`. The reference CUDA toolkit is 12.9. The driver JITs the embedded `sm_80` PTX on the RTX 5080.
 
-The two legacy Kitsune builds have no OpenCilk frontend (they reject `-fopencilk` and `cilk_reducer`).
-Code with reducers or scanners therefore goes through `src/kernels/ock++.py`: OpenCilk
-clang emits Tapir IR and Kitsune lowers it. Binaries built by OpenCilk and by Kitsune each
-need their own `libopencilk` first on the library path. The experiment scripts set this per
-binary.
+| Compiler mode | Workloads |
+| --- | --- |
+| `clang++ -fzera` | Mixed CPU/GPU programs use explicit GPU loops, including Shockwave, Orion, Plonky3, Merkle, SumCheck and the twisted-Edwards MSM GPU implementation. |
+| `clang++ -fopencilk` | CPU Cilk implementations and the C++ side of the handwritten Shockwave CUDA control. |
+| `clang++ -ftapir=cuda` | Standalone NTT and short-Weierstrass MSM sources use unannotated Kitsune `forall` loops on the GPU. The `scripts/zera-cuda-cxx` helper selects the installed bitcode and libraries. Set `CUDA_HOME` to the toolkit used to build this compiler. |
+
+The original compiler pins remain in `third_party/versions.lock` for historical comparisons.
 
 ## Paper results -> scripts
 
@@ -167,17 +170,7 @@ Recovered or confirmed sources, so each result has a script that produces it:
   `--num-hashes` and phase timers; timed interval = trace generation + proving), rustc 1.95.0.
 - **Sumcheck figure**: the `spark_hyrax` phase timer of full Shockwave proofs, recorded by
   `fig_end2end_shockwave.sh`, not a standalone sumcheck benchmark.
-- **Orion Zera-GPU**: `zera_gkr_gpu.cpp`, the version run on 2026-03-31, recovered from
-  editor history (the verbatim copy is `zera_gkr_gpu_2026-03-31.orig.cpp`). The only change
-  removes an ICICLE device check that needs the dead licence, plus the declaration of the
-  Kitsune runtime's `__kitcuda_sync_current_stream`. Default sizes are 2^16-2^21 as in the
-  paper run; override with `ORION_SIZES="a b c"`.
-  - Build: the legacy Kitsune build (`SHOCKWAVE_KITSUNE` / `SHOCKWAVE_OCK`) with `-DDEFERRED_SYNC_ENABLED`, which turns on the source's
-    `[[tapir::deferred_sync]]` kernels. Without those variables the script falls back to
-    the CMA Kitsune via `ock++.py`, also with `-DDEFERRED_SYNC_ENABLED`.
-  - The binary runs with the matching Kitsune `libopencilk` first on `LD_LIBRARY_PATH`.
-  - Before timing, the script runs `--verify-{gkr,rs,merkle,fri,polycommit}`; the result
-    is in `results/run/fig_end2end_orion_verify.txt`.
+- **Orion Zera-GPU** uses the recovered March 31 source in `src/orion/standalone/`. The script builds it with `-fzera -DDEFERRED_SYNC_ENABLED`. Its GKR, Reed–Solomon, Merkle, FRI and polynomial commitment checks run before the timing sweep.
 - **Memory-opt figure**: Shockwave Zera-GPU with `KITCUDA_BIG_BLOCK_THRESHOLD=0` (no
   small-allocation pooling) and/or `KITCUDA_MEMOPS_THRESHOLD=2^40` (no memory-ops
   specialization), mean of 10 runs (`chengyuan_bench/benchmark_ablation.py`).
@@ -217,5 +210,5 @@ Recovered or confirmed sources, so each result has a script that produces it:
 
 ## Open items
 
-1. **Legacy compilers for the other protocols and kernels.** Orion still uses an external Kitsune build on nezha. The legacy compiler build recipes and the remaining workloads need validation before those experiments can move to the native install.
+1. Rerun the native workload performance comparisons on a quiet RTX 5080 host.
 2. Sumcheck **serial** series: not regenerated yet.

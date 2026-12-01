@@ -144,11 +144,20 @@ static size_t bit_reverse(size_t x, int log_n) {
     for (int i = 0; i < log_n; i++) { r = (r << 1) | (x & 1); x >>= 1; }
     return r;
 }
+
+template <class Scalar>
+static Scalar field_pow(const Scalar &base, int exponent) {
+    if constexpr (requires { base.pow(exponent); })
+        return base.pow(exponent);
+    else
+        return Scalar::pow(base, exponent);
+}
+
 static void fill_twiddles(scalar_t *omega_br, size_t n) {
     const int log_n = clog2_i(n);
     const scalar_t omega = scalar_t::omega(log_n);
     for (size_t i = 0; i < n / 2; i++)
-        omega_br[i] = scalar_t::pow(omega, (int)bit_reverse(i, log_n - 1));
+        omega_br[i] = field_pow(omega, (int)bit_reverse(i, log_n - 1));
 }
 static void ntt_ref_inplace(scalar_t *x, const scalar_t *omega_br, size_t n) {
     const int log_n = clog2_i(n);
@@ -372,7 +381,8 @@ static void run(int log_n, int batch, int trials, bool check) {
         std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));
         ntt_auto_b(x, omega_br, n, batch);
         __kitcuda_sync_current_stream();
-        verify_batch(ref.data(), x, n, batch, "batched");
+        if (!verify_batch(ref.data(), x, n, batch, "batched"))
+            std::exit(1);
     }
 
     std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));

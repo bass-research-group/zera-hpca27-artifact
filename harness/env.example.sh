@@ -6,16 +6,9 @@
 export CUDA_HOME=${CUDA_HOME:-/usr/local/cuda-12.9}
 export CUDA_ARCH=${CUDA_ARCH:-sm_120}
 
-# Zera: OpenCilk front end (ma-chengyuan/opencilk-project @b644df1) and the
-# Kitsune/Zera build (ma-chengyuan/kitsune @a48ec5d), plus Zera's driver.
-export OPENCILK_PATH=${OPENCILK_PATH:-/home/ubuntu/opencilk-project/build}
-export KITSUNE_PATH=${KITSUNE_PATH:-/home/ubuntu/kitsune/build}
-export ZERA_OCK=${ZERA_OCK:-/home/ubuntu/kitsune/cilk-kitsune/ock++.py}
-
-# Zera's batched NTT was built with Kitsune's own clang (-ftapir=cuda); the
-# paper used a separate Kitsune build for it (see README, "Missing sources").
-export KITBUILD_NTT=${KITBUILD_NTT:-$KITSUNE_PATH}
-export ZERA_NTT_PTX_ARCH=${ZERA_NTT_PTX_ARCH:-sm_80}
+# The native compiler install from scripts/build_compilers.sh.
+export ZERA_PREFIX="${ZERA_PREFIX:-${ZERA_DEPS:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/deps}/zera}"
+export CUDAABI_TARGET=${CUDAABI_TARGET:-sm_80}
 
 # ICICLE: scripts/build_icicle.sh builds baselines/icicle (open-source part),
 # which the Zera BN254 drivers need. The ICICLE baseline columns also need

@@ -50,7 +50,8 @@ int main(int argc, char **argv) {
     printf("zeknox cpu PoseidonBN128 OMP=%d leaf_u64=%d\n", omp_get_max_threads(),
            leaf);
 
-    const int logs[] = {18, 19, 20, 21};
+    const bool verify = argc > 2 && std::strcmp(argv[2], "--verify") == 0;
+    const int logs[] = {verify ? 8 : 18, 19, 20, 21};
     for (int log_n : logs) {
         const int n = 1 << log_n;
         const int D = 2 * n - 2;
@@ -64,6 +65,13 @@ int main(int argc, char **argv) {
             merklize<PoseidonBN128Hasher>(leaves.data(), digests.data(), cap, n,
                                           leaf);
         };
+        if (verify) {
+            run();
+            printf("root: ");
+            print_root(cap);
+            printf("\n");
+            return 0;
+        }
         for (int i = 0; i < 3; i++)
             run();
         double total = 0;
