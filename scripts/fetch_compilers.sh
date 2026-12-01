@@ -17,6 +17,11 @@ fetch_compiler() {
     log "fetch $name -> $dest"
     git init -q "$dest"
     git -C "$dest" remote add origin "$url"
+  elif [[ $dest == "$ZERA_DEPS/"* && -d $dest/.git ]] &&
+       ! git -C "$dest" symbolic-ref -q HEAD >/dev/null &&
+       git -C "$dest" remote get-url origin >/dev/null 2>&1; then
+    # Older detached dependency clones may still need blobs from their promisor remote.
+    git -C "$dest" remote set-url origin "$url"
   fi
   if ! git -C "$dest" cat-file -e "$commit^{commit}" 2>/dev/null; then
     git -C "$dest" fetch -q --depth=1 "$url" "$commit"
