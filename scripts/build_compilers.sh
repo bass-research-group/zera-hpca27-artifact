@@ -1,15 +1,38 @@
 #!/usr/bin/env bash
-# Build the three compiler trees used by the artifact (each is a full LLVM 19
-# build: allow several hours and ~150 GB of disk in total).
-#   opencilk-project : OpenCilk 19.1.7 frontend + runtime (used by ock++.py)
-#   kitsune          : Kitsune CUDA lowering + naive-atomics ablation patch
-#   kitsune-ntt      : Kitsune with the two-level/TLP NTT lowering
-# Requires: cmake >= 3.20, ninja, a host clang/gcc, CUDA 12.9.
-# Run scripts/fetch_compilers.sh first.
-# Not needed on nezha (env.nezha.sh points at the existing builds).
+# Build and install the native Zera compiler by default. Run fetch_compilers.sh first.
 set -euo pipefail
-source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
-JOBS="${JOBS:-$(nproc)}"
+source "$(dirname "$0")/../env.sh"
+source "$ZERA_ROOT/scripts/common.sh"
+
+usage() {
+  echo "Usage: $0 [kitsune-native|kitsune-cma|kitsune-ntt|opencilk|legacy|all ...]"
+}
+
+build_native() (
+  local pin clangxx
+  pin=$(awk '$1 == "kitsune-native" && $2 == "compiler" { print $4 }' "$ZERA_ROOT/third_party/versions.lock")
+  [[ -x "$ZERA_COMPILER_SOURCE/cilk-kitsune/build-artifact.sh" ]] ||
+    die "Compiler source missing at $ZERA_COMPILER_SOURCE. Run scripts/fetch_compilers.sh first."
+  [[ $(git -C "$ZERA_COMPILER_SOURCE" rev-parse HEAD) == "$pin" ]] ||
+    die "Compiler source must be at $pin. Run scripts/fetch_compilers.sh first."
+
+  unset OPENCILK_SOURCE OPENCILK_PATH
+  export BUILD_DIR="$ZERA_COMPILER_BUILD"
+  export KITSUNE_PATH="$ZERA_COMPILER_BUILD"
+  export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-${JOBS:-4}}"
+  export CC="${CC:-clang}" CXX="${CXX:-clang++}"
+  command -v "$CC" >/dev/null || die "Host C compiler not found: $CC"
+  command -v "$CXX" >/dev/null || die "Host C++ compiler not found: $CXX"
+
+  log "build native Zera -> $ZERA_COMPILER_BUILD"
+  "$ZERA_COMPILER_SOURCE/cilk-kitsune/build-artifact.sh"
+  cmake --build "$ZERA_COMPILER_BUILD"
+  log "install native Zera -> $ZERA_PREFIX"
+  cmake --install "$ZERA_COMPILER_BUILD" --prefix "$ZERA_PREFIX"
+  clangxx="$ZERA_PREFIX/bin/clang++"
+  "$clangxx" --version
+  "$clangxx" -print-resource-dir
+)
 
 build_opencilk() {
   local s="$ZERA_DEPS/opencilk-project"
@@ -17,29 +40,39 @@ build_opencilk() {
   cmake -S "$s/llvm" -B "$s/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DLLVM_ENABLE_PROJECTS="clang" -DLLVM_ENABLE_RUNTIMES="cheetah;cilktools" \
     -DLLVM_TARGETS_TO_BUILD="X86" -DLLVM_ENABLE_ASSERTIONS=OFF
-  ninja -C "$s/build" -j "$JOBS"
+  ninja -C "$s/build" -j "${JOBS:-$(nproc)}"
 }
 
-build_kitsune() {  # build_kitsune <src dir>
-  local s="$1"
+build_kitsune() {
+  local s=$1
   log "Kitsune -> $s/build"
-  # Kitsune ships its own build script; it configures LLVM with clang, the
-  # Kitsune runtime (kitrt), Cheetah and the NVPTX backend.
-  if [ -x "$s/build.sh" ]; then
-    ( cd "$s" && CUDA_HOME="$CUDA_HOME" ./build.sh )
+  if [[ -x "$s/build.sh" ]]; then
+    (cd "$s" && CUDA_HOME="$CUDA_HOME" ./build.sh)
   else
     cmake -S "$s/llvm" -B "$s/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -C "$s/kitsune/cmake/caches/kitsune-dev.cmake" \
       -DCUDAToolkit_ROOT="$CUDA_HOME" -DLLVM_TARGETS_TO_BUILD="X86;NVPTX"
-    ninja -C "$s/build" -j "$JOBS"
+    ninja -C "$s/build" -j "${JOBS:-$(nproc)}"
   fi
 }
 
-case "${1:-all}" in
-  opencilk)    build_opencilk ;;
-  kitsune)     build_kitsune "$ZERA_DEPS/kitsune" ;;
-  kitsune-ntt) build_kitsune "$ZERA_DEPS/kitsune-ntt" ;;
-  all)         build_opencilk; build_kitsune "$ZERA_DEPS/kitsune"; build_kitsune "$ZERA_DEPS/kitsune-ntt" ;;
-  *) die "usage: $0 [opencilk|kitsune|kitsune-ntt|all]" ;;
-esac
-# NOTE (unverified): the exact CMake configuration of the nezha builds has not been
-# re-derived yet; compare with $ZERA_CC_ROOT/CMakeCache.txt on nezha before relying on this.
+build_legacy() {
+  build_opencilk
+  build_kitsune "$ZERA_DEPS/kitsune"
+  build_kitsune "$ZERA_DEPS/kitsune-ntt"
+}
+
+if (($# == 0)); then
+  set -- kitsune-native
+fi
+for target in "$@"; do
+  case "$target" in
+    kitsune-native)     build_native ;;
+    kitsune|kitsune-cma) build_kitsune "$ZERA_DEPS/kitsune" ;;
+    kitsune-ntt)        build_kitsune "$ZERA_DEPS/kitsune-ntt" ;;
+    opencilk)           build_opencilk ;;
+    legacy)             build_legacy ;;
+    all)                build_native; build_legacy ;;
+    -h|--help)          usage; exit 0 ;;
+    *)                  usage >&2; die "Unknown compiler target: $target" ;;
+  esac
+done

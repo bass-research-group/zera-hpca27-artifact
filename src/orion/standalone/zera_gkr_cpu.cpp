@@ -9,6 +9,8 @@
 #include <vector>
 #include <ctimer.h>
 
+#include "benchmark_options.hpp"
+
 #define sync_current_stream()
 #define tapir_deferred_sync
 
@@ -1489,7 +1491,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-fri") {
         srand(42);
@@ -1536,7 +1538,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-merkle") {
         srand(42);
@@ -1576,7 +1578,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-rs") {
         srand(42);
@@ -1632,29 +1634,38 @@ int main(int argc, char **argv) {
 
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-gkr") {
         srand(42);
+        bool all_ok = true;
         for (int logn = 8; logn <= 16; logn++) {
             GKR g; g.gen(3, logn); g.alloc(logn); g.eval();
             bool ok = verify_gkr(g);
+            all_ok &= ok;
             printf("logn=%d gen: %s\n", logn, ok ? "PASS" : "FAIL");
             g.cleanup();
         }
         for (int logn = 8; logn <= 16; logn++) {
             GKR g; g.gen_mixed(3, logn); g.alloc(logn); g.eval();
             bool ok = verify_gkr(g);
+            all_ok &= ok;
             printf("logn=%d mixed: %s\n", logn, ok ? "PASS" : "FAIL");
             g.cleanup();
         }
+        printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
 
     srand(time(NULL));
 
-    int sizes[] = {16, 17, 18, 19, 20, 21};
+    const auto sizes = benchmark_sizes(LOG_SLICE_NUM + 2, 22);
+    if (sizes.empty()) {
+        std::fprintf(stderr, "ORION_SIZES must contain sizes %d through 22\n",
+                     LOG_SLICE_NUM + 2);
+        return EXIT_FAILURE;
+    }
     int trials = 3;
     for (int s : sizes) run_bench(s, trials);
 

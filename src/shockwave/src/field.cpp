@@ -8,6 +8,7 @@
 #include <fmt/core.h>
 
 #include "field.hpp"
+#include "proof_profile.hpp"
 
 void GoldilockField::serialize(std::span<uint8_t> buffer) const {
     DEBUG_EXPECT(buffer.size() >= sizeof(_raw));
@@ -38,6 +39,7 @@ auto BN254::deserialize(std::span<const uint8_t> buffer) -> BN254 {
 
 auto Scalar::serialize_span(std::span<const Scalar> span)
     -> std::vector<uint8_t> {
+    ProofProfileRegion profile{"cpu:serialize_scalars"};
     std::vector<uint8_t> buffer(sizeof(Scalar) * span.size());
     std::span<uint8_t> buf_span{buffer};
     for (size_t i = 0; i < span.size(); i++) {

@@ -15,32 +15,43 @@ set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
 
 SRC="$ZERA_ROOT/src/kernels/merkle"
-OCK="$ZERA_ROOT/src/kernels/ock++.py"
-B=$(build_dir tab_merkle)
+verify_only=${ZERA_VERIFY_ONLY:-0}
+if [[ "$verify_only" == 1 ]]; then
+  B=$(build_dir tab_merkle_verify)
+else
+  B=$(build_dir tab_merkle_native)
+fi
 ZEK="$THIRD_PARTY/zeknox/native"
-OCILK_LIB="$OPENCILK_ROOT/lib/clang/19/lib/x86_64-unknown-linux-gnu"
-KIT_LIB="$ZERA_CC_ROOT/lib/clang/19/lib"
-export LD_LIBRARY_PATH="$KIT_LIB:$KIT_LIB/x86_64-unknown-linux-gnu:$OCILK_LIB:$LD_LIBRARY_PATH"
 export CILK_NWORKERS="${CILK_NWORKERS:-20}" OMP_NUM_THREADS="${OMP_NUM_THREADS:-20}"
-ICI="-I$ICICLE_ROOT/icicle/include -L$ICICLE_ROOT/build -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,$ICICLE_ROOT/build"
 
 if [ -z "${SKIP_BUILD:-}" ]; then
+  CLANG="$ZERA_PREFIX/bin/clang++"
+  [[ -x "$CLANG" ]] || die "Zera compiler not found at $CLANG"
+  export PATH="$CUDA_HOME/bin:$PATH"
+  GPU_FLAGS=(-std=c++20 -O2 -fzera "--cuda-path=$CUDA_HOME" "--cuabi-arch=$CUDAABI_TARGET")
   cd "$SRC"
   log "build: Zera BLAKE3 Merkle (GPU), paper version (ICICLE field types)"
-  python3 "$OCK" -std=c++20 -O2 -o "$B/zera_merkle_blake3" zera_merkle_icicle.cpp -I"$ZERA_INC" $ICI
+  "$CLANG" "${GPU_FLAGS[@]}" -o "$B/zera_merkle_blake3" zera_merkle_icicle.cpp \
+    -I"$ZERA_INC" -I"$ICICLE_ROOT/icicle/include"
   log "build: Zera BLAKE3 Merkle (GPU), Shockwave field/hasher types (later rewrite)"
-  python3 "$OCK" -std=c++20 -O2 -o "$B/zera_merkle_blake3_sw" zera_merkle.cpp -I"$ZERA_INC" $ICI
-  log "build: ICICLE BLAKE3 Merkle"
-  icicle_build "$B/icicle_merkle" icicle_merkle.cpp
+  "$CLANG" "${GPU_FLAGS[@]}" -o "$B/zera_merkle_blake3_sw" zera_merkle.cpp -I"$ZERA_INC"
   log "build: Zera Poseidon Merkle (GPU / CPU)"
-  python3 "$OCK" -std=c++20 -O2 -DNDEBUG -DZERA_GPU -o "$B/zera_merkle_poseidon_gpu" \
+  "$CLANG" "${GPU_FLAGS[@]}" -DNDEBUG -DZERA_GPU -o "$B/zera_merkle_poseidon_gpu" \
     zera_merkle_poseidon_bn128.cpp -I"$ZERA_INC" -I"$SRC" -I"$ZEK"
-  "$OPENCILK_ROOT/bin/clang++" -O3 -fopencilk -std=c++20 -DNDEBUG -I"$ZERA_INC" -I"$SRC" -I"$ZEK" \
+  "$CLANG" -O3 -fopencilk -std=c++20 -DNDEBUG -I"$ZERA_INC" -I"$SRC" -I"$ZEK" \
     zera_merkle_poseidon_bn128.cpp -o "$B/zera_merkle_poseidon_cpu"
-  log "build: Zeknox Poseidon Merkle (GPU / CPU)"
-  [ -f "$ZEK/build/libzeknox.a" ] || die "run scripts/setup_full.sh first (builds Zeknox)"
-  "$NVCC" -O3 -std=c++17 -I"$ZEK" zeknox_merkle_poseidon_bn128.cu -L"$ZEK/build" -lzeknox \
-    -Xcompiler -fopenmp -o "$B/zeknox_merkle_poseidon_gpu"
+  if [[ "$verify_only" == 1 ]]; then
+    log "build: independent BLAKE3 CPU reference"
+    icicle_build "$B/blake3_merkle_verify" blake3_merkle_verify.cpp
+  else
+    log "build: ICICLE BLAKE3 Merkle"
+    icicle_build "$B/icicle_merkle" icicle_merkle.cpp
+    log "build: Zeknox Poseidon Merkle (GPU)"
+    [ -f "$ZEK/build/libzeknox.a" ] || die "run scripts/setup_full.sh first (builds Zeknox)"
+    "$NVCC" -O3 -std=c++17 -I"$ZEK" zeknox_merkle_poseidon_bn128.cu -L"$ZEK/build" -lzeknox \
+      -Xcompiler -fopenmp -o "$B/zeknox_merkle_poseidon_gpu"
+  fi
+  log "build: Zeknox Poseidon Merkle (CPU)"
   g++ -O3 -fopenmp -std=c++17 -DNDEBUG -I"$ZEK" \
     -x c++ "$ZEK/poseidon/element_bn128.cu" -x c++ "$ZEK/poseidon/poseidon_bn128.cu" -x none \
     "$ZEK/poseidon/poseidon.cpp" zeknox_merkle_poseidon_cpu.cpp -o "$B/zeknox_merkle_poseidon_cpu"
@@ -48,6 +59,37 @@ fi
 
 gpu_check
 cd "$B"
+if [[ "$verify_only" == 1 ]]; then
+  verify_dir="$RESULTS/tab_merkle_verify"
+  mkdir -p "$verify_dir"
+  launch="^kitcuda: (nested )?kernel '_cuabi_kern_[^']+' launch parameters:$"
+  for bin in zera_merkle_blake3 zera_merkle_blake3_sw; do
+    verify_log="$verify_dir/$bin.log"
+    inputs="$verify_dir/$bin.bin"
+    cpu_log="$verify_dir/$bin-cpu.log"
+    KITRT_VERBOSE=1 "./$bin" --verify "$inputs" >"$verify_log" 2>&1 || die "BLAKE3 verification failed. See $verify_log"
+    ./blake3_merkle_verify "$inputs" >"$cpu_log" 2>&1 || die "BLAKE3 CPU reference failed. See $cpu_log"
+    reference=$(sed -n 's/^root: //p' "$cpu_log")
+    actual=$(sed -n 's/^root: //p' "$verify_log")
+    [[ "$reference" =~ ^[0-9a-f]{64}$ && "$actual" == "$reference" ]] ||
+      die "BLAKE3 root mismatch. See $verify_log and $cpu_log"
+    grep -Eq "$launch" "$verify_log" || die "Missing BLAKE3 GPU launch. See $verify_log"
+    log "verified $bin root against ICICLE CPU BLAKE3"
+  done
+  for bin in zera_merkle_poseidon_gpu zera_merkle_poseidon_cpu zeknox_merkle_poseidon_cpu; do
+    KITRT_VERBOSE=1 "./$bin" 4 --verify >"$verify_dir/$bin.log" 2>&1 ||
+      die "Poseidon verification failed. See $verify_dir/$bin.log"
+  done
+  reference=$(sed -n 's/^root: //p' "$verify_dir/zeknox_merkle_poseidon_cpu.log")
+  [[ "$reference" =~ ^[0-9a-f]{64}$ ]] || die "Missing Zeknox CPU reference root in $verify_dir"
+  for bin in zera_merkle_poseidon_gpu zera_merkle_poseidon_cpu; do
+    actual=$(sed -n 's/^root: //p' "$verify_dir/$bin.log")
+    [[ "$actual" == "$reference" ]] || die "Poseidon root mismatch. See $verify_dir/$bin.log"
+  done
+  grep -Eq "$launch" "$verify_dir/zera_merkle_poseidon_gpu.log" || die "Missing Poseidon GPU launch. See $verify_dir"
+  log "verified Zera Poseidon CPU and GPU roots against Zeknox CPU at 2^8 leaves"
+  exit 0
+fi
 LOG="$RESULTS/tab_merkle.log"; : > "$LOG"
 RAW="$RESULTS/tab_merkle_raw.csv"
 echo "impl,hash,device,leaves,ms" > "$RAW"
@@ -55,18 +97,31 @@ echo "impl,hash,device,leaves,ms" > "$RAW"
 # leaf width 4 u64 (one BN254 element) as in the paper.
 log "ICICLE BLAKE3 GPU"
 if ic=$(icicle_try ./icicle_merkle); then
-  awk '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{print "icicle,blake3,gpu,"n","$3}' <<<"$ic" >> "$RAW"
+  awk '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{print "icicle,blake3,gpu,"n","$3; rows++} END {exit rows!=4}' \
+    <<<"$ic" >> "$RAW" || die "Missing ICICLE Merkle timings. See $RESULTS/icicle_runs.log"
 else
+  [[ $? == 3 ]] || die "ICICLE Merkle failed. See $RESULTS/icicle_runs.log"
   for n in 262144 524288 1048576 2097152; do echo "icicle,blake3,gpu,$n,LICENSE" >> "$RAW"; done
 fi
+
+measure() {
+  local bin=$1 parser=$2; shift 2
+  [[ -x "./$bin" ]] || die "Merkle binary missing: $B/$bin"
+  "./$bin" "$@" 2>>"$LOG" | tee -a "$LOG" | awk -F, "$parser"' END {exit rows!=4}' >> "$RAW" \
+    || die "Merkle run failed or emitted incomplete timings for $bin. See $LOG"
+}
 log "Zera BLAKE3 GPU (paper version)"
-./zera_merkle_blake3 2>>"$LOG" | tee -a "$LOG" | awk '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{print "zera,blake3,gpu,"n","$3}' >> "$RAW" || true
+measure zera_merkle_blake3 '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{split($0,t,/ /); print "zera,blake3,gpu,"n","t[3]; rows++}'
 log "Zera BLAKE3 GPU (Shockwave types)"
-./zera_merkle_blake3_sw 2>>"$LOG" | tee -a "$LOG" | awk -F, '$1=="zera"&&$2=="blake3"{print "zerasw,blake3,gpu,"$3","$4}' >> "$RAW" || true
-log "Zera Poseidon GPU"; ./zera_merkle_poseidon_gpu 4 2>>"$LOG" | tee -a "$LOG" | awk -F, '$1=="zera"{print "zera,poseidon,gpu,"$3","$4}' >> "$RAW" || true
-log "Zera Poseidon CPU"; LD_LIBRARY_PATH="$OCILK_LIB:$LD_LIBRARY_PATH" ./zera_merkle_poseidon_cpu 4 2>>"$LOG" | tee -a "$LOG" | awk -F, '$1=="zera"{print "zera,poseidon,cpu,"$3","$4}' >> "$RAW" || true
-log "Zeknox Poseidon GPU"; ./zeknox_merkle_poseidon_gpu 4 2>>"$LOG" | tee -a "$LOG" | awk -F, '$1=="zeknox"{print "zeknox,poseidon,gpu,"$4","$5}' >> "$RAW" || true
-log "Zeknox Poseidon CPU"; ./zeknox_merkle_poseidon_cpu 4 2>>"$LOG" | tee -a "$LOG" | awk -F, '$1=="zeknox"{print "zeknox,poseidon,cpu,"$4","$5}' >> "$RAW" || true
+measure zera_merkle_blake3_sw '$1=="zera"&&$2=="blake3"{print "zerasw,blake3,gpu,"$3","$4; rows++}'
+log "Zera Poseidon GPU"
+measure zera_merkle_poseidon_gpu '$1=="zera"{print "zera,poseidon,gpu,"$3","$4; rows++}' 4
+log "Zera Poseidon CPU"
+measure zera_merkle_poseidon_cpu '$1=="zera"{print "zera,poseidon,cpu,"$3","$4; rows++}' 4
+log "Zeknox Poseidon GPU"
+measure zeknox_merkle_poseidon_gpu '$1=="zeknox"{print "zeknox,poseidon,gpu,"$4","$5; rows++}' 4
+log "Zeknox Poseidon CPU"
+measure zeknox_merkle_poseidon_cpu '$1=="zeknox"{print "zeknox,poseidon,cpu,"$4","$5; rows++}' 4
 # Roots are printed next to each timing; Zera and Zeknox Poseidon roots must match.
 grep -E "root" "$LOG" > "$RESULTS/tab_merkle_roots.txt" || true
 

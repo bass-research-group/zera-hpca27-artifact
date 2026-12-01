@@ -80,14 +80,24 @@ static void run(int log_n, int batch, int trials, bool check) {
     scalar_t::rand_host_many(input, n * (size_t)batch);
     fill_twiddles(omega_br, n);
 
-    if (check) {
+    const char *verify_env = std::getenv("ZERA_VERIFY_ONLY");
+    const bool verify_only = verify_env && std::strcmp(verify_env, "1") == 0;
+    if (check || verify_only) {
         std::vector<scalar_t> ref(n * (size_t)batch);
         std::memcpy(ref.data(), input, n * (size_t)batch * sizeof(scalar_t));
         for (int b = 0; b < batch; b++) ntt_ref_inplace(ref.data() + b * n, omega_br, n);
         std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));
         run_ntt_device(x, omega_br, n, batch);
         __kitcuda_sync_current_stream();
-        verify_batch(ref.data(), x, n, batch, "batched");
+        if (!verify_batch(ref.data(), x, n, batch, "batched"))
+            std::exit(1);
+    }
+
+    if (verify_only) {
+        free(input);
+        dealloc(x);
+        dealloc(omega_br);
+        return;
     }
 
     std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));

@@ -7,6 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
+git submodule sync -- baselines/shockwave-rs
 git submodule update --init
 
 # Zeknox: only its blst dependency is needed (its other nested submodule,

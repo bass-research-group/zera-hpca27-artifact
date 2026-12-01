@@ -282,6 +282,8 @@ void run_benchmark(int size, int trials, bool check) {
         for (int i = 0; i < size; i++)
             points[i] = affine_t{points[i].x.from_montgomery(), points[i].y.from_montgomery()};
     } else {
+        if (const char *verify = std::getenv("ZERA_VERIFY_ONLY"); verify && std::strcmp(verify, "1") == 0)
+            seed_rand_generator(42);
         scalar_t::rand_host_many(scalars.get(), size);
         auto proj_tmp = std::make_unique<projective_t[]>(size);
         projective_t::rand_host_many(proj_tmp.get(), size);

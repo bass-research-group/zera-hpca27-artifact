@@ -4,9 +4,9 @@
 
 Usage: run_shockwave.py --out OUT.csv --ns 16 17 ... --runs 10
                         --variant name:/path/to/cu-zksnark[:ENV=V[,ENV=V]] ...
-Writes one row per (variant, n, run) to OUT_raw.csv and the per-n mean to OUT.csv.
-A variant with RUST=1 in its env is the Rust reference (ma-chengyuan/Spartan
-@ shockwave-bn254, profiler binary `snark`, timer `SNARK::prove`), as
+Writes one row per (variant, n, run) to OUT_raw.csv, minima to OUT.csv and means to OUT_mean.csv.
+A variant with RUST=1 in its env is the Rust reference (baselines/shockwave-rs,
+profiler binary `snark`, timer `SNARK::prove`), as
 src/shockwave/benchmarks/utils.py:run_benchmark_rust_once.
 --merge keeps the columns/rows of other variants already in the output files.
 """
@@ -39,11 +39,12 @@ def run_once(binary, env, n):
         else:
             times = [float(m["t"]) for m in TIMER.finditer(clean)]
         hy = [float(m["t"]) for m in HYRAX.finditer(clean)]
-        LAST_HYRAX[0] = hy[-1] if hy else float("nan")
+        LAST_HYRAX[0] = hy[0] if hy else float("nan")
         if p.returncode == 0 and times:
             return sum(times) / len(times)
         print(f"  {binary} n={n}: rc={p.returncode}, timers={len(times)} (attempt {attempt + 1})", file=sys.stderr)
-    return float("nan")
+    print(clean[-4000:], file=sys.stderr)
+    sys.exit(f"failed to measure {binary}, n={n}")
 
 
 def main():
@@ -60,10 +61,9 @@ def main():
     for v in a.variant:
         name, binary, *rest = v.split(":", 2)
         binary = str(Path(binary).resolve())   # run_once changes into its directory
-        env = dict(kv.split("=", 1) for kv in rest[0].split(",")) if rest and rest[0] else {}
+        env = dict(kv.split("=", 1) for kv in re.split(r",(?=[A-Za-z_]\w*=)", rest[0])) if rest and rest[0] else {}
         if not Path(binary).is_file():
-            print(f"skip {name}: {binary} not built", file=sys.stderr)
-            continue
+            sys.exit(f"requested variant {name}: {binary} not built")
         variants.append((name, binary, env))
 
     out = Path(a.out)

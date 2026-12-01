@@ -24,8 +24,8 @@
 	url = https://github.com/Plonky3/Plonky3.git
 [submodule "baselines/shockwave-rs"]
 	path = baselines/shockwave-rs
-	url = https://github.com/ma-chengyuan/Spartan.git
-	branch = shockwave-bn254
+	url = ./
+	branch = baseline-history/shockwave-rs
 [submodule "baselines/icicle-snark"]
 	path = baselines/icicle-snark
 	url = https://github.com/ingonyama-zk/icicle-snark.git

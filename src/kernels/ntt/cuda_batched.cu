@@ -148,7 +148,9 @@ static void run(int log_n, int batch, int trials, bool check) {
                            cudaMemcpyHostToDevice));
     };
 
-    if (check) {
+    const char *verify_env = std::getenv("ZERA_VERIFY_ONLY");
+    const bool verify_only = verify_env && std::strcmp(verify_env, "1") == 0;
+    if (check || verify_only) {
         std::vector<scalar_t> ref(tot), out(tot);
         ref = input;
         for (int b = 0; b < batch; b++) ntt_ref_inplace(ref.data() + b * n, omega_br.data(), n);
@@ -158,6 +160,13 @@ static void run(int log_n, int batch, int trials, bool check) {
         CUCHECK(cudaMemcpy(out.data(), d_x, tot * sizeof(scalar_t), cudaMemcpyDeviceToHost));
         const bool ok = std::memcmp(ref.data(), out.data(), tot * sizeof(scalar_t)) == 0;
         fprintf(stderr, "  [cuda log%d b%d] %s\n", log_n, batch, ok ? "OK" : "MISMATCH");
+        if (!ok) std::exit(1);
+    }
+
+    if (verify_only) {
+        CUCHECK(cudaFree(d_x));
+        CUCHECK(cudaFree(d_om));
+        return;
     }
 
     reset();

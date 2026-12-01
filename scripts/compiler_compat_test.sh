@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Historical comparison. For the native artifact, use verify_workloads.sh.
 # Build and run the non-NTT Zera kernels with both Kitsune builds, to check
 # whether a single compiler (kitsune_mario) can build everything.
 # Usage: scripts/compiler_compat_test.sh [target ...]
@@ -19,7 +20,8 @@ TARGETS=(
 )
 SEL=("$@")
 
-for cc in cma:/home/mrowkam/kitsune/build mario:/home/mrowkam/kitsune_mario/build; do
+export OPENCILK_PATH="${OPENCILK_PATH:-$ZERA_DEPS/opencilk-project/build}"
+for cc in "cma:${ZERA_CC_ROOT:-$ZERA_DEPS/kitsune/build}" "mario:${ZERA_NTT_CC_ROOT:-$ZERA_DEPS/kitsune-ntt/build}"; do
   name=${cc%%:*}; export KITSUNE_PATH=${cc#*:}
   OCD=$KITSUNE_PATH/lib/clang/19/lib/x86_64-unknown-linux-gnu
   for t in "${TARGETS[@]}"; do

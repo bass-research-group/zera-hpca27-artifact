@@ -4,8 +4,7 @@
 #
 #   scripts/setup_full.sh                     # everything
 #   scripts/setup_full.sh --no-inputs         # skip generating/fetching MSM inputs
-#   CPP_MSM_SRC=/path/to/cpp-msm scripts/setup_full.sh   # copy the cpp-msm LFS
-#                                             # inputs from an existing checkout
+#   CPP_MSM_SRC=/path/to/cpp-msm scripts/setup_full.sh   # copy from a hydrated checkout
 #
 # What it does:
 #  1. Initializes the submodules these scripts use.
@@ -31,7 +30,10 @@ https=(-c url."https://github.com/".insteadOf="git@github.com:")
 # --- 1. submodules -------------------------------------------------------------
 log "submodules"
 git "${https[@]}" submodule update --init baselines/cuZK baselines/icicle baselines/sppark \
-  baselines/zeknox baselines/yrrid-msm-gpu baselines/Plonky3 baselines/shockwave-rs baselines/icicle-snark
+  baselines/zeknox baselines/yrrid-msm-gpu baselines/Plonky3 baselines/icicle-snark
+# Use the artifact clone's authenticated origin for the Spartan and LCPC mirrors.
+git submodule sync -- baselines/shockwave-rs
+git submodule update --init baselines/shockwave-rs
 # blst comes from Zeknox's nested submodule, at the commit the paper's builds used.
 git -C baselines/zeknox submodule update --init native/depends/blst
 
@@ -49,6 +51,9 @@ worktree() {  # worktree <name> <commit>
   if [ ! -e "$d/.git" ]; then
     git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$src" fetch -q origin "$commit"
     git -C "$src" worktree add -q --detach "$d" "$commit"
+    log "worktree $name @ ${commit:0:7} -> $d"
+  elif [ "$name" = shockwave-rs ] && [ "$(git -C "$d" rev-parse HEAD)" != "$commit" ]; then
+    git -C "$d" checkout -q --detach "$commit"
     log "worktree $name @ ${commit:0:7} -> $d"
   fi
   p="patches/$name.patch"
@@ -76,7 +81,8 @@ blst_commit=$(awk '$1=="blst"{print $4}' third_party/versions.lock)
 git -C "$THIRD_PARTY/zeknox/native/depends/blst" cat-file -e "$blst_commit^{commit}" 2>/dev/null \
   || git -C "$THIRD_PARTY/zeknox/native/depends/blst" fetch -q origin "$blst_commit"
 git -C "$THIRD_PARTY/zeknox/native/depends/blst" checkout -q "$blst_commit"
-git -C "$THIRD_PARTY/shockwave-rs" "${https[@]}" submodule update --init -q lcpc
+git -C "$THIRD_PARTY/shockwave-rs" submodule sync -- lcpc
+git -C "$THIRD_PARTY/shockwave-rs" submodule update --init -q lcpc
 
 # The MSM benchmark binaries include these from <THIRD_PARTY>/../msm/.
 mkdir -p "$(dirname "$THIRD_PARTY")/msm"
@@ -120,9 +126,10 @@ if [ "$inputs" = 1 ]; then
       "$conv" "$MSM_INPUTS/msm_n${k}_unique.bin" "$MSM_INPUTS/msm_n${k}_unique"
     done
   fi
-  if [ ! -d "$CPP_MSM_INPUTS/test-data/points" ]; then
+  if [[ -n ${CPP_MSM_SRC:-} || $CPP_MSM_INPUTS == "$root/inputs/cpp-msm" ||
+        ! -d "$CPP_MSM_INPUTS/test-data/points" ]]; then
     log "cpp-msm inputs -> $CPP_MSM_INPUTS"
-    scripts/fetch_msm_inputs.sh ${CPP_MSM_SRC:+"$CPP_MSM_SRC"}
+    scripts/fetch_msm_inputs.sh --dest "$CPP_MSM_INPUTS/test-data" ${CPP_MSM_SRC:+"$CPP_MSM_SRC"}
   fi
 fi
 log "done. Zera compilers are not built here: see REPRODUCE-ALL.md (Toolchain)."

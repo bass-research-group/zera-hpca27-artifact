@@ -1,4 +1,5 @@
 #include "transcript.hpp"
+#include "proof_profile.hpp"
 
 #include <stdexcept>
 
@@ -28,6 +29,7 @@ ProverTranscript::ProverTranscript(std::string_view label) : _mctx{} {
 
 void ProverTranscript::send_commit(std::string label,
                                    std::vector<uint8_t> message) {
+    ProofProfileRegion profile{"cpu:transcript_commit"};
 #ifdef LOG_MESSAGE_HASHES
     const XXH64_hash_t hash = XXH3_64bits(message.data(), message.size());
     spdlog::debug("commited hash {:#x} with label {}", hash, label);
@@ -42,6 +44,7 @@ void ProverTranscript::send_commit(std::string label,
 
 auto ProverTranscript::recv_challenge(std::string label, size_t size)
     -> std::span<const uint8_t> {
+    ProofProfileRegion profile{"cpu:transcript_challenge"};
     std::vector<uint8_t> buffer(size);
     merlin_transcript_challenge_bytes(
         &_mctx, reinterpret_cast<const uint8_t *>(label.data()), label.size(),

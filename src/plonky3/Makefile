@@ -1,4 +1,4 @@
-CXX := $(or $(OPENCILK_CXX),$(HOME)/opencilk-project/build/bin/clang++)
+CXX := $(if $(ZERA_PREFIX),$(ZERA_PREFIX)/bin/clang++,$(or $(OPENCILK_CXX),clang++))
 BUILD ?= debug
 CPPFLAGS := -Iinclude -Ithird_party/catch2 -MMD -MP
 CXXFLAGS_COMMON := -std=c++23 -Wall -Wextra -Wpedantic -Wconversion -Wshadow -fopencilk
@@ -24,54 +24,37 @@ all: $(TEST_BIN)
 bench-dft-kitsune:
 	bash benchmarks/dft_kitsune/run_bench.sh
 
-# Hybrid OpenCilk host + Kitsune CUDA LDE (Zera-style).
-KITBUILD ?= $(HOME)/kitsune_mario/build
-KITCXX ?= $(KITBUILD)/bin/clang++
+# OpenCilk host code and Zera CUDA kernels use the same compiler install.
 CUDA_HOME ?= /usr/local/cuda-12.9
-KIT_OCILK_DIR := $(KITBUILD)/lib/clang/19/lib/x86_64-unknown-linux-gnu
-OC_OCILK_DIR := $(HOME)/opencilk-project/build/lib/clang/19/lib/x86_64-unknown-linux-gnu
-KITCUDA_BC := $(KITBUILD)/lib/clang/19/lib/kitcuda.bc
 CUDAABI_TARGET ?= sm_80
 GPU_BUILD_DIR := build/gpu
 GPU_EXAMPLE_BIN := $(GPU_BUILD_DIR)/prove_baby_bear_sha256
 GPU_LDE_OBJ := $(GPU_BUILD_DIR)/lde_kernels.o
 GPU_EXAMPLE_OBJ := $(GPU_BUILD_DIR)/prove_baby_bear_sha256.o
 GPU_TEST_BIN := $(GPU_BUILD_DIR)/test_gpu_lde
-GPU_DEVFLAGS := -std=c++20 -O3 -DNDEBUG -ftapir=cuda \
-	-I$(CUDA_HOME)/include \
-	-mllvm -kitcuda-runtime-bc-path=$(KITCUDA_BC) \
-	-mllvm -cuabi-embed-ptx \
-	-mllvm -cuabi-arch=$(CUDAABI_TARGET)
-# Use Kitsune's OpenCilk runtime for both the host cilk_for ABI and GPU forall
-# ABI. Mixing it with a statically linked OpenCilk-project runtime causes both
-# runtimes to register teardown handlers and can double-call __cilkrts_shutdown.
-GPU_LINK = -L$(KIT_OCILK_DIR) \
-	-lopencilk -lopencilk-personality-cpp \
-	-L$(KITBUILD)/lib/clang/19/lib -L$(CUDA_HOME)/lib64 \
-	-Wl,-rpath,$(KITBUILD)/lib/clang/19/lib -Wl,-rpath,$(KIT_OCILK_DIR) \
-	-Wl,-rpath,$(CUDA_HOME)/lib64 \
-	-lkitrt -lcudart
-GPU_RUN_ENV = LD_LIBRARY_PATH=$(KITBUILD)/lib/clang/19/lib:$(KIT_OCILK_DIR):$(CUDA_HOME)/lib64:$$LD_LIBRARY_PATH
+GPU_TEST_OBJ := $(GPU_BUILD_DIR)/test_gpu_lde.o
+GPU_FLAGS := -fzera --cuda-path="$(CUDA_HOME)" --cuabi-arch="$(CUDAABI_TARGET)"
+GPU_RUN_ENV = LD_LIBRARY_PATH="$(CUDA_HOME)/lib64"
+DEPS += $(GPU_LDE_OBJ:.o=.d) $(GPU_EXAMPLE_OBJ:.o=.d) $(GPU_TEST_OBJ:.o=.d)
 
-$(GPU_LDE_OBJ): src/dft_gpu/lde_kernels.cpp src/dft_gpu/babybear_device.h src/dft_gpu/keccak_air_device.h src/dft_gpu/keccak_trace_device.h src/dft_gpu/sha256_device.h src/dft_gpu/lde_abi.h include/p3_dft/lde_abi.h
+$(GPU_LDE_OBJ): src/dft_gpu/lde_kernels.cpp
 	@mkdir -p $(dir $@)
-	$(KITCXX) $(GPU_DEVFLAGS) -Isrc/dft_gpu -c src/dft_gpu/lde_kernels.cpp -o $@
+	$(CXX) -std=c++20 -O3 -DNDEBUG $(GPU_FLAGS) -Isrc/dft_gpu \
+		-I"$(CUDA_HOME)/include" -MMD -MP -c $< -o $@
 
-$(GPU_EXAMPLE_OBJ): examples/prove_baby_bear_sha256.cpp include/p3_dft/kitsune_gpu_bowers.hpp include/p3_dft/gpu_keccak_trace.hpp include/p3_dft/gpu_lde_matrix.hpp include/p3_dft/gpu_sha256_merkle.hpp include/p3_dft/lde_abi.h
+$(GPU_EXAMPLE_OBJ): examples/prove_baby_bear_sha256.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -march=native -DP3_DFT_GPU \
-		-c examples/prove_baby_bear_sha256.cpp -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -march=native -DP3_DFT_GPU -c $< -o $@
+
+$(GPU_TEST_OBJ): tests/test_gpu_lde.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -march=native -DP3_DFT_GPU -c $< -o $@
 
 $(GPU_EXAMPLE_BIN): $(GPU_EXAMPLE_OBJ) $(GPU_LDE_OBJ)
-	$(CXX) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -fopencilk \
-		$(GPU_EXAMPLE_OBJ) $(GPU_LDE_OBJ) -o $@ $(GPU_LINK)
+	$(CXX) $(GPU_FLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(GPU_TEST_BIN): tests/test_gpu_lde.cpp $(GPU_LDE_OBJ) include/p3_dft/kitsune_gpu_bowers.hpp include/p3_dft/gpu_keccak_trace.hpp include/p3_dft/gpu_lde_matrix.hpp
-	@mkdir -p $(dir $@)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -march=native -DP3_DFT_GPU \
-		-c tests/test_gpu_lde.cpp -o $(GPU_BUILD_DIR)/test_gpu_lde.o
-	$(CXX) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -fopencilk \
-		$(GPU_BUILD_DIR)/test_gpu_lde.o $(GPU_LDE_OBJ) -o $@ $(GPU_LINK)
+$(GPU_TEST_BIN): $(GPU_TEST_OBJ) $(GPU_LDE_OBJ)
+	$(CXX) $(GPU_FLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 example-gpu: $(GPU_EXAMPLE_BIN)
 
@@ -80,9 +63,8 @@ test-gpu-lde: $(GPU_TEST_BIN)
 
 bench-prove-gpu: example $(GPU_EXAMPLE_BIN)
 	@echo "=== CPU OpenCilk DFT (20 workers) ==="
-	LD_LIBRARY_PATH=$(OC_OCILK_DIR):$$LD_LIBRARY_PATH CILK_NWORKERS=20 \
-		/usr/bin/time -f 'wall=%e rss=%MKB' $(EXAMPLE_BIN)
-	@echo "=== GPU Kitsune LDE + OpenCilk rest (20 workers) ==="
+	CILK_NWORKERS=20 /usr/bin/time -f 'wall=%e rss=%MKB' $(EXAMPLE_BIN)
+	@echo "=== Zera GPU LDE + OpenCilk rest (20 workers) ==="
 	$(GPU_RUN_ENV) CILK_NWORKERS=20 P3_PROFILE=1 \
 		/usr/bin/time -f 'wall=%e rss=%MKB' $(GPU_EXAMPLE_BIN)
 

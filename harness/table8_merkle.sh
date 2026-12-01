@@ -24,8 +24,12 @@ c_blake3_icicle() {
       clang++ -std=c++20 -O2 -o "$WORK/icicle_merkle_$k" "$WORK/icicle_merkle_$k.cpp" \
         -I"$ROOT/zera-benchmarks/include" -I"$ICICLE_ROOT/icicle/include" \
         -L"$ICICLE_BUILD" $ICICLE_LIBS -Wl,-rpath,"$ICICLE_BUILD"
-    for i in $(seq "$REPEATS"); do "$WORK/icicle_merkle_$k" | tee -a "$raw"; done
+    for i in $(seq "$REPEATS"); do "$WORK/icicle_merkle_$k" 2>&1 | tee -a "$raw"; done
   done
+  if grep -qE "LICENSE_CHECK_ERROR|License checkout failed|Failed to checkout license|License health check failed" "$raw"; then
+    echo "ICICLE CUDA license check failed" >&2
+    return 1
+  fi
   extract regex "$raw" 'size=(?P<n>\d+) ===[\s\S]*?^avg time: (?P<ms>[\d.]+) ms' |
     record blake3_gpu.icicle "icicle_merkle.cpp, sizes={1<<k}, mean of $REPEATS runs"
 }
@@ -34,37 +38,32 @@ c_blake3_icicle() {
 # The paper driver times four configurations, each the sum of two matrix
 # commitments, and labels each by its first matrix's size (2^18..2^21).
 c_blake3_zera() {
-  need "$ZERA_OCK" "ZERA_OCK in harness/env.sh"
-  need "$ICICLE_BUILD/libicicle_field_bn254.so" "the driver uses ICICLE's BN254 field type"
-  [ -x "$WORK/zera_merkle_paper" ] ||
-    OPENCILK_PATH=$OPENCILK_PATH KITSUNE_PATH=$KITSUNE_PATH python3 "$ZERA_OCK" -std=c++20 -O2 \
-      -o "$WORK/zera_merkle_paper" "$MERKLE_SRC/zera_merkle_paper.cpp" \
-      -I"$ROOT/zera-benchmarks/include" -I"$ICICLE_ROOT/icicle/include" \
-      -L"$ICICLE_BUILD" $ICICLE_LIBS -Wl,-rpath,"$ICICLE_BUILD"
-  "$WORK/zera_merkle_paper" | tee "$OUT/blake3_gpu.zera.raw"
+  need "$ZERA_CXX" "run scripts/build_compilers.sh or set ZERA_PREFIX in harness/env.sh"
+  need "$ICICLE_ROOT/icicle/include/icicle/curves/params/bn254.h" "the driver uses ICICLE's BN254 headers"
+  [ -x "$WORK/zera_merkle_paper_native" ] ||
+    "$ZERA_CXX" -std=c++20 -O2 -fzera --cuda-path="$CUDA_HOME" \
+      -o "$WORK/zera_merkle_paper_native" "$MERKLE_SRC/zera_merkle_paper.cpp" \
+      -I"$ROOT/zera-benchmarks/include" -I"$ICICLE_ROOT/icicle/include"
+  "$WORK/zera_merkle_paper_native" | tee "$OUT/blake3_gpu.zera.raw"
   extract regex "$OUT/blake3_gpu.zera.raw" 'size=(?P<n>\d+) ===[\s\S]*?^avg time: (?P<ms>[\d.]+) ms' |
     record blake3_gpu.zera "zera_merkle_paper.cpp (sum of the configuration's two trees)"
 }
 
 # ---- Poseidon on GPU: Zera vs Zeknox (merkle-poseidon-vs-zeknox) -------------
-# build.sh/run.py expect ../../zeknox and ../../zera-icicle-benchmarks-pub next
-# to the benchmark directory; recreate that layout under work/.
 poseidon_gpu() {
-  local p=$WORK/poseidon
+  local p=$WORK/poseidon-native src=$ROOT/zera-benchmarks/merkle-poseidon-vs-zeknox
   if [ ! -f "$p/results/summary.csv" ]; then
-    mkdir -p "$p/bench"
-    ln -sfn "$ROOT/baselines/zeknox" "$p/zeknox"
-    ln -sfn "$ROOT/zera-benchmarks" "$p/zera-icicle-benchmarks-pub"
-    rm -rf "$p/bench/poseidon1"
-    cp -r "$ROOT/zera-benchmarks/merkle-poseidon-vs-zeknox" "$p/bench/poseidon1"
-    sed -i "s/-arch=sm_120/-arch=$CUDA_ARCH/g" "$p/bench/poseidon1/build.sh"
-    (cd "$p/bench/poseidon1" && OCK=$ZERA_OCK ./build.sh && python3 run.py)
-    cp "$p/bench/poseidon1/results/summary.csv" "$p/bench/poseidon1/results/samples.csv" "$OUT/"
-    mkdir -p "$p/results" && cp "$p/bench/poseidon1/results/summary.csv" "$p/results/"
+    mkdir -p "$p"
+    cp "$src"/{build.sh,run.py,common.hpp,cpu_reference.cpp,zeknox_poseidon1.cu,zera_poseidon1.cpp} "$p/"
+    (export ZEKNOX_ROOT="$ROOT/baselines/zeknox" ZERA_BENCHMARKS="$ROOT/zera-benchmarks"
+     cd "$p"
+     bash build.sh
+     python3 run.py)
   fi
+  cp "$p/results/summary.csv" "$p/results/samples.csv" "$OUT/"
 }
-c_poseidon_zera()   { poseidon_gpu; extract csv "$WORK/poseidon/results/summary.csv" log2_leaves zera_median_ms | record poseidon_gpu.zera "merkle-poseidon-vs-zeknox run.py (median)"; }
-c_poseidon_zeknox() { poseidon_gpu; extract csv "$WORK/poseidon/results/summary.csv" log2_leaves zeknox_median_ms | record poseidon_gpu.zeknox "merkle-poseidon-vs-zeknox run.py (median)"; }
+c_poseidon_zera()   { poseidon_gpu; extract csv "$OUT/summary.csv" log2_leaves zera_median_ms | record poseidon_gpu.zera "merkle-poseidon-vs-zeknox run.py (median)"; }
+c_poseidon_zeknox() { poseidon_gpu; extract csv "$OUT/summary.csv" log2_leaves zeknox_median_ms | record poseidon_gpu.zeknox "merkle-poseidon-vs-zeknox run.py (median)"; }
 
 # ---- Poseidon on CPU: Zeknox (native/tests/bench_merkle_cpu.cpp) -------------
 # CPU-only Zeknox build with its OpenMP Merkle benchmark, BN254 Poseidon,

@@ -1,5 +1,7 @@
 # Chengyuan's MEng project
 
+For the HPCA artifact, use the pinned native Zera compiler and the repository-level experiment scripts. They build this prover and collect the verified proof timings for Table XI. [Artifact instructions](../../REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
+
 ## Building
 
 ### Compiler compatibility
@@ -11,14 +13,13 @@ A recent compiler that supports C++20 is required.
 * **Building with OpenCilk:** Please build the OpenCilk compiler from latest source following the [official instructions](https://www.opencilk.org/doc/users-guide/build-opencilk-from-source/):
 
     ```bash
-    # Suppose you start at /home/chengyuan/Projects
     mkdir opencilk && cd opencilk
     git clone https://github.com/OpenCilk/infrastructure
     git clone https://github.com/OpenCilk/opencilk-project
     git clone https://github.com/OpenCilk/cheetah opencilk-project/cheetah
     git clone https://github.com/OpenCilk/productivity-tools opencilk-project/cilktools
     infrastructure/tools/build $(pwd)/opencilk-project $(pwd)/build
-    # The built compiler will be at /home/chengyuan/Projects/opencilk/build/bin/clang++
+    export OPENCILK_PREFIX="$PWD/build"
     ```
 * **Building with OpenCilk + Kitsune:** TODO
 
@@ -40,7 +41,9 @@ option(BUILD_WITH_BACKTRACE "Build with backtrace" ON)
 ### Build presets
 
 We recommend managing machine-specific config with [CMake User Presets](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html). Start by creating `CMakeUserPresets.json` at the root directory. For example, below are two CMake presets.
-* The one I use on my laptop:
+Set `OPENCILK_PREFIX` to your OpenCilk build or installation before using these presets.
+
+* Local CUDA build:
     ```json
     {
       "version": 2,
@@ -50,7 +53,7 @@ We recommend managing machine-specific config with [CMake User Presets](https://
           "inherits": "release",
           "hidden": false,
           "cacheVariables": {
-            "CMAKE_CXX_COMPILER": "/home/chengyuan/Projects/opencilk/build/bin/clang++",
+            "CMAKE_CXX_COMPILER": "$env{OPENCILK_PREFIX}/bin/clang++",
             "CMAKE_CUDA_HOST_COMPILER": "/usr/bin/g++-13"
           }
         },
@@ -61,7 +64,7 @@ We recommend managing machine-specific config with [CMake User Presets](https://
           "binaryDir": "${sourceDir}/build_nocilk",
           "cacheVariables": {
             "BUILD_WITH_CILK": "OFF",
-            "CMAKE_CXX_COMPILER": "/home/chengyuan/Projects/opencilk/build/bin/clang++",
+            "CMAKE_CXX_COMPILER": "$env{OPENCILK_PREFIX}/bin/clang++",
             "CMAKE_CUDA_HOST_COMPILER": "/usr/bin/g++-13"
           }
         },
@@ -70,14 +73,14 @@ We recommend managing machine-specific config with [CMake User Presets](https://
           "inherits": "cilkscale",
           "hidden": false,
           "cacheVariables": {
-            "CMAKE_CXX_COMPILER": "/home/chengyuan/Projects/opencilk/build/bin/clang++",
+            "CMAKE_CXX_COMPILER": "$env{OPENCILK_PREFIX}/bin/clang++",
             "CMAKE_CUDA_HOST_COMPILER": "/usr/bin/g++-13"
           }
         }
       ]
     }
     ```
-* The one I use on Stampede
+* CPU-only cluster build
     ```json
     {
       "version": 2,
@@ -88,7 +91,7 @@ We recommend managing machine-specific config with [CMake User Presets](https://
           "cacheVariables": {
 	    "BUILD_WITH_CUDA": "OFF",
 	    "BUILD_WITH_BACKTRACE": "OFF",
-            "CMAKE_CXX_COMPILER": "/home1/10274/cma4/.local/opencilk/bin/clang++"
+            "CMAKE_CXX_COMPILER": "$env{OPENCILK_PREFIX}/bin/clang++"
           }
         },
         {
@@ -97,7 +100,7 @@ We recommend managing machine-specific config with [CMake User Presets](https://
           "cacheVariables": {
 	    "BUILD_WITH_CUDA": "OFF",
 	    "BUILD_WITH_BACKTRACE": "OFF",
-            "CMAKE_CXX_COMPILER": "/home1/10274/cma4/.local/opencilk/bin/clang++"
+            "CMAKE_CXX_COMPILER": "$env{OPENCILK_PREFIX}/bin/clang++"
           }
         }
       ]

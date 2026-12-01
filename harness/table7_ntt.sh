@@ -52,23 +52,18 @@ c_bn254_b1_icicle()  { icicle_ntt 1 bn254_b1.icicle; }
 c_bn254_b16_icicle() { icicle_ntt 16 bn254_b16.icicle; }
 
 # ---- Zera (BN254): zera-benchmarks/ntt/zera_ntt_batched.cpp ------------------
-# Built as in ntt/run_zera_batched.sh: Kitsune's clang with -ftapir=cuda.
 zera_bin() {
-  local lib=$KITBUILD_NTT/lib/clang/19/lib ocilk=$KITBUILD_NTT/lib/clang/19/lib/x86_64-unknown-linux-gnu
-  need "$KITBUILD_NTT/bin/clang++" "KITBUILD_NTT in harness/env.sh"
-  [ -x "$WORK/zera_ntt_batched" ] ||
-    CUDAABI_TARGET=$ZERA_NTT_PTX_ARCH "$KITBUILD_NTT/bin/clang++" -std=c++20 -O2 -ftapir=cuda \
-      -mllvm -kitcuda-runtime-bc-path="$lib/kitcuda.bc" -mllvm -cuabi-embed-ptx \
+  need "$ZERA_CXX" "run scripts/build_compilers.sh or set ZERA_PREFIX in harness/env.sh"
+  [ -x "$WORK/zera_ntt_batched_native" ] ||
+    "$ROOT/scripts/zera-cuda-cxx" -std=c++20 -O2 \
       -I"$ROOT/zera-benchmarks/include" -I"$ICICLE_ROOT/icicle/include" \
-      "$NTT_SRC/zera_ntt_batched.cpp" -o "$WORK/zera_ntt_batched" \
-      -L"$ocilk" -Wl,-rpath,"$ocilk" -lopencilk -lopencilk-personality-cpp
-  export LD_LIBRARY_PATH=$lib:$ocilk:$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}
+      "$NTT_SRC/zera_ntt_batched.cpp" -o "$WORK/zera_ntt_batched_native"
 }
 zera_ntt() { # BATCH COLUMN
   zera_bin
   local raw="$OUT/$2.raw" k
   : > "$raw"
-  for k in $SIZES; do "$WORK/zera_ntt_batched" "$k" "$1" "$TRIALS" | tee -a "$raw"; done
+  for k in $SIZES; do "$WORK/zera_ntt_batched_native" "$k" "$1" "$TRIALS" | tee -a "$raw"; done
   extract regex "$raw" "^zera,(?P<k>\d+),$1,(?P<ms>[\d.]+)," |
     record "$2" "zera_ntt_batched LOG $1 $TRIALS (ms per call)"
 }

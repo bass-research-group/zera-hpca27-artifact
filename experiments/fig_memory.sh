@@ -12,13 +12,14 @@
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
 
-BK=$(build_dir shockwave_kitsune)
+BK=$(build_dir shockwave_native_fig4)
 [ -x "$BK/cu-zksnark" ] || die "no Zera-GPU Shockwave build: run experiments/fig_end2end_shockwave.sh first"
 gpu_check
 NS=$(pick "16 18" "16 17 18 19 20 21")
 N_RUNS=$(pick 2 10)
 W="CILK_NWORKERS=${ZERA_GPU_WORKERS:-6},TASKSET=${ZERA_GPU_CPUS:-0-5}"
 OUT="$RESULTS/fig_memory.csv"
+unset KITCUDA_BIG_BLOCK_THRESHOLD KITCUDA_MEMOPS_THRESHOLD SPARTAN_CUDA SHOCKWAVE_PROFILE
 "$ZERA_PY" "$ZERA_ROOT/scripts/run_shockwave.py" --out "$OUT" --ns $NS --runs "$N_RUNS" \
   --variant "kitsune:$BK/cu-zksnark:$W" \
   --variant "no-malloc:$BK/cu-zksnark:$W,KITCUDA_BIG_BLOCK_THRESHOLD=0" \

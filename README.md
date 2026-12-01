@@ -13,10 +13,15 @@ Intel Core Ultra 7 265F (20 cores) and CUDA 12.9.
 |---|---|
 | `baselines/` | The baseline libraries as submodules, pinned to the commits we measured: cuZK, bellperson, ICICLE, sppark, Zeknox, and Yrrid (GPU MSM and twisted-Edwards CPU MSM) |
 | `patches/` | Benchmark drivers and build fixes added to the baselines (applied by `scripts/setup_baselines.sh`) |
-| `zera-benchmarks/` | The Zera drivers and the ICICLE comparison drivers (see `zera-benchmarks/PROVENANCE.md`), plus the Poseidon Merkle tree comparison and the `cpp-msm` MSM harness |
+| `zera-benchmarks/` | The Zera drivers and the ICICLE comparison drivers (see `zera-benchmarks/PROVENANCE.md`), plus the Poseidon Merkle tree comparison |
+| `src/cpp-msm/` | Twisted-Edwards MSM implementation and vendored Yrrid reference used by Table IX |
 | `harness/` | One script per table, and `collect.py`, which prints the results next to the paper's values |
 | `reference-results/` | Raw logs from the paper's runs, where we have them |
 | `scripts/` | Setup: baselines and patches, the ICICLE build, the MSM inputs |
+
+## Shockwave and the native Zera compiler
+
+For Table XI, build the pinned Clang 19 compiler and run the vendored prover on one NVIDIA GPU. The guide includes the commands for a fresh checkout, a quick verified proof, the full RTX 5080 sweep and the test machine specifications. [Shockwave quick start](REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
 
 ## Full reproduction: every table and figure
 
@@ -29,6 +34,8 @@ Zera Poseidon CPU, Yrrid GPU MSM, Zera WS GPU/CPU MSM).
 
 ```bash
 scripts/setup_full.sh             # baselines (from baselines/), ICICLE, MSM inputs
+scripts/fetch_compilers.sh && scripts/build_compilers.sh  # native Zera compiler
+scripts/verify_workloads.sh       # bounded output, proof and GPU execution checks
 ./run_all.sh                      # all experiments, then plots and run/paper ratios
 ./run_all.sh tab_ntt fig_memory   # a subset; see experiments/
 ```
@@ -48,12 +55,7 @@ in `results/expected/`, and the configuration in `env.sh`.
 - **Build tools:** CMake, g++ 11+, clang++, Python 3, `git-lfs`, and Rust via
   rustup. The scripts build with `cargo +1.93.1`, so run
   `rustup toolchain install 1.93.1` first.
-- **The Zera compiler,** needed for the Zera columns. This is the OpenCilk
-  front end (`ma-chengyuan/opencilk-project`) plus the Kitsune/Zera back end
-  (`ma-chengyuan/kitsune`) and its `ock++.py` driver; see
-  `bass-research-group/zera-compiler`. Zera's CPU columns need this front end,
-  not stock OpenCilk. Stock OpenCilk 19.1.7 builds `cpp-msm --impl zera`, but
-  the binary crashes, because its scan reducer spawns inside a reduce callback.
+- **Native Zera Clang 19**, built with the artifact scripts. Set `ZERA_PREFIX` to the absolute install path if you use a prefix outside `deps/zera`. [Compiler setup and workload checks](REPRODUCE-ALL.md#check-the-other-workloads)
 
 ### 2. Get the code and the baselines
 
@@ -62,7 +64,7 @@ git clone git@github.com:bass-research-group/zera-hpca27-artifact.git
 cd zera-hpca27-artifact
 scripts/setup_baselines.sh   # submodules at the pinned commits, benchmark patches, Cargo.lock files
 scripts/build_icicle.sh      # ICICLE's open-source part (BN254), used by the Zera BN254 drivers
-scripts/fetch_msm_inputs.sh  # Table IX twisted-Edwards test vectors (Git LFS, about 2 GB)
+scripts/fetch_msm_inputs.sh  # Table IX twisted-Edwards test vectors (artifact Git LFS, 924 MB for sizes 18–20)
 ```
 
 `setup_baselines.sh` is safe to rerun. If you already have a `cpp-msm`
@@ -80,8 +82,7 @@ Edit `harness/env.sh`:
 | Variable | Meaning |
 |---|---|
 | `CUDA_HOME`, `CUDA_ARCH` | CUDA toolkit and target GPU (e.g. `sm_120`) |
-| `OPENCILK_PATH`, `KITSUNE_PATH`, `ZERA_OCK` | Zera compiler: OpenCilk front-end build, Kitsune build, `ock++.py` |
-| `KITBUILD_NTT`, `ZERA_NTT_PTX_ARCH` | Kitsune build and PTX target for the Zera NTT driver (`-ftapir=cuda`) |
+| `ZERA_PREFIX`, `CUDAABI_TARGET` | Native compiler installation and PTX target for the Zera CUDA-only kernels (default `sm_80`) |
 | `ICICLE_ROOT`, `ICICLE_BUILD` | ICICLE sources and build (defaults match `scripts/build_icicle.sh`) |
 | `CPP_MSM_INPUTS` | Printed by `scripts/fetch_msm_inputs.sh` |
 | `RUST_TOOLCHAIN`, `NUM_THREADS` | Rust toolchain; CPU threads for the CPU columns (paper: 20) |

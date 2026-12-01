@@ -56,25 +56,30 @@ c_sppark_377_cpu() {
     record bls12_377_cpu.sppark "sppark poc/msm-cpu, $NUM_THREADS threads (median)"
 }
 
-# ---- Twisted Edwards on CPU: Yrrid vs Zera (zera-benchmarks/cpp-msm) ---------
-# Yrrid is built with g++/OpenMP, Zera with the OpenCilk compiler, as in the
-# paper. Inputs are the ZPrize test vectors (CPP_MSM_INPUTS).
+# ---- Twisted Edwards on CPU: Yrrid vs Zera (src/cpp-msm) --------------------
+# Yrrid is built with g++/OpenMP and Zera with the native compiler in OpenCilk
+# mode. Inputs are the ZPrize test vectors (CPP_MSM_INPUTS).
 cpp_msm_build() { # DIR CMAKE_ARGS...
   local dir=$1; shift
   [ -x "$dir/cpp-msm" ] || {
-    cmake -S "$ROOT/zera-benchmarks/cpp-msm" -B "$dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-      -DBUILD_WITH_CUDA=OFF "$@"
+    cmake -S "$ROOT/src/cpp-msm" -B "$dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DBUILD_WITH_CUDA=OFF -DBUILD_WITH_KITSUNE=OFF "$@"
     cmake --build "$dir"
   }
 }
 cpp_msm() { # IMPL BUILD_DIR COLUMN
   need "$CPP_MSM_INPUTS/points" "CPP_MSM_INPUTS (scripts/fetch_msm_inputs.sh)"
-  local raw="$OUT/$3.raw" k i
+  local raw="$OUT/$3.raw" k i output
   : > "$raw"
   for i in 1 2 3; do "$2/cpp-msm" -d "$CPP_MSM_INPUTS" -p "${WARMUP_LOG:-20}" --impl "$1" > /dev/null; done  # warm-up
   for k in $SIZES; do
     for i in $(seq 10); do
-      "$2/cpp-msm" -d "$CPP_MSM_INPUTS" -p "$k" --impl "$1" | sed "s/^/log_n=$k /" | tee -a "$raw"
+      output=$("$2/cpp-msm" -d "$CPP_MSM_INPUTS" -p "$k" --impl "$1")
+      sed "s/^/log_n=$k /" <<<"$output" | tee -a "$raw"
+      if ! grep -Fxq "Correct output" <<<"$output"; then
+        echo "cpp-msm $1 result differs at 2^$k" >&2
+        return 1
+      fi
     done
   done
   extract regex "$raw" '^log_n=(?P<k>\d+) .*Total time is (?P<ms>[\d.]+) ms' |
@@ -85,8 +90,9 @@ c_te_yrrid() {
   cpp_msm yrrid "$WORK/cpp-msm-omp" bls12_377_te_cpu.yrrid
 }
 c_te_zera() {
-  cpp_msm_build "$WORK/cpp-msm-cilk" -DCMAKE_CXX_COMPILER="$OPENCILK_PATH/bin/clang++"
-  cpp_msm zera "$WORK/cpp-msm-cilk" bls12_377_te_cpu.zera
+  need "$ZERA_CXX" "run scripts/build_compilers.sh or set ZERA_PREFIX in harness/env.sh"
+  cpp_msm_build "$WORK/cpp-msm-cilk-native" -DCMAKE_CXX_COMPILER="$ZERA_CXX"
+  CILK_NWORKERS=$NUM_THREADS cpp_msm zera "$WORK/cpp-msm-cilk-native" bls12_377_te_cpu.zera
 }
 
 missing bls12_377_gpu.yrrid "Yrrid GPU MSM run setup not found (source: baselines/yrrid-msm-gpu, unverified)"
