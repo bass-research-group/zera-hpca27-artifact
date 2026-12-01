@@ -33,5 +33,9 @@ kitsune-cma   compiler git@github.com:bass-research-group/zera-compiler.git 0498
 kitsune-ntt   compiler git@github.com:bass-research-group/zera-compiler.git 85ae825fa6698c6f479620a64e951edcdb4d22aa
 opencilk      compiler git@github.com:bass-research-group/zera-compiler.git b644df12986682b8dda843542a65839916798245
 
+# Runtimes in the historical two-tree integration, required by build_compilers.sh opencilk.
+cheetah       compiler git@github.com:bass-research-group/zera-compiler.git 4af05d4cfb7f693ed9fa05fa98126222204ab568
+cilktools     compiler git@github.com:bass-research-group/zera-compiler.git fc0af2000b7911fa1d8282ef7f910621c66e0921
+
 # Table IX twisted-Edwards vectors in the artifact/cpp-msm-inputs branch.
 cpp-msm-inputs input git@github.com:bass-research-group/zera-hpca27-artifact.git 0eff006c87cbc04933c31dc34d789f6fbccae7b9

@@ -123,7 +123,7 @@ All Zera workloads use the same Clang 19.1.2 install, built from `bass-research-
 | `clang++ -fopencilk` | CPU Cilk implementations and the C++ side of the handwritten Shockwave CUDA control. |
 | `clang++ -ftapir=cuda` | Standalone NTT and short-Weierstrass MSM sources use unannotated Kitsune `forall` loops on the GPU. The `scripts/zera-cuda-cxx` helper selects the installed bitcode and libraries. Set `CUDA_HOME` to the toolkit used to build this compiler. |
 
-The group compiler repository also contains the original OpenCilk and Kitsune commits. `scripts/fetch_compilers.sh legacy` checks out the three historical compiler pins in `third_party/versions.lock` for comparison.
+The group compiler repository also contains the original OpenCilk and Kitsune commits. `scripts/fetch_compilers.sh legacy` checks out the three historical toolchains and the standalone OpenCilk runtimes pinned in `third_party/versions.lock`.
 
 ## Paper results -> scripts
 

@@ -33,10 +33,17 @@ fetch_compiler() {
   fi
 }
 
+fetch_opencilk() {
+  local source="$ZERA_DEPS/opencilk-project"
+  fetch_compiler opencilk "$source"
+  fetch_compiler cheetah "$source/cheetah"
+  fetch_compiler cilktools "$source/cilktools"
+}
+
 fetch_legacy() {
   fetch_compiler kitsune-cma "$ZERA_DEPS/kitsune"
   fetch_compiler kitsune-ntt "$ZERA_DEPS/kitsune-ntt"
-  fetch_compiler opencilk "$ZERA_DEPS/opencilk-project"
+  fetch_opencilk
 }
 
 if (($# == 0)); then
@@ -48,7 +55,7 @@ for target in "$@"; do
     kitsune-native) fetch_compiler kitsune-native "$ZERA_COMPILER_SOURCE" ;;
     kitsune-cma)    fetch_compiler kitsune-cma "$ZERA_DEPS/kitsune" ;;
     kitsune-ntt)    fetch_compiler kitsune-ntt "$ZERA_DEPS/kitsune-ntt" ;;
-    opencilk)       fetch_compiler opencilk "$ZERA_DEPS/opencilk-project" ;;
+    opencilk)       fetch_opencilk ;;
     legacy)         fetch_legacy ;;
     all)            fetch_compiler kitsune-native "$ZERA_COMPILER_SOURCE"; fetch_legacy ;;
     -h|--help)      usage; exit 0 ;;
