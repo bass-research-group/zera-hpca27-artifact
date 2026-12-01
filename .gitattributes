@@ -1,0 +1,2 @@
+inputs/test-data/**/*.txt filter=lfs diff=lfs merge=lfs -text
+inputs/test-data/**/*.bin filter=lfs diff=lfs merge=lfs -text
