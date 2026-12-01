@@ -1,4 +1,5 @@
 #include "ligero.hpp"
+#include "proof_profile.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -267,6 +268,7 @@ void prove_merkle_open_columns(ProverTranscript &pt, std::string label,
         }
     }
 
+    ProofProfileRegion host_profile{"cpu:merkle_serialize_and_transcript"};
     // prefetch_to_host(msg_col_vals.data());
     // prefetch_to_host(msg_hash_bytes.data());
     // sync_current_stream()

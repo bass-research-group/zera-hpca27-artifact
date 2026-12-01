@@ -1,5 +1,7 @@
 # Chengyuan's MEng project
 
+For the HPCA artifact, use the pinned native Zera compiler and the repository-level experiment scripts. They build this prover and collect the verified proof timings for Table XI. [Artifact instructions](../../REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
+
 ## Building
 
 ### Compiler compatibility

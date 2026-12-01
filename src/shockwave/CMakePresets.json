@@ -22,6 +22,25 @@
       }
     },
     {
+      "name": "artifact-zera",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build_zera",
+      "cacheVariables": {
+        "BUILD_WITH_CILK": "ON",
+        "BUILD_WITH_CILKSAN": "OFF",
+        "BUILD_WITH_CILKSCALE": "OFF",
+        "BUILD_WITH_KITSUNE": "ON",
+        "BUILD_SHARED_LIBS": "OFF",
+        "BUILD_WITH_CUDA": "OFF",
+        "BUILD_WITH_BACKTRACE": "OFF",
+        "BUILD_WITH_DEFERRED_SYNC": "ON",
+        "BUILD_WITH_FUSED_REDUCERS": "ON",
+        "BUILD_WITH_NTT_DEFERRED_SYNC": "OFF",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS": "-fzera"
+      }
+    },
+    {
       "name": "cilkscale",
       "inherits": "release",
       "binaryDir": "${sourceDir}/build_cilkscale",
