@@ -19,7 +19,7 @@
 
 ## Native compiler and Shockwave Table XI
 
-Run these commands in Bash at the artifact repository root. This experiment builds its own inputs and uses the C++ prover in `src/shockwave/`. The pinned compiler is fetched over HTTPS. This path requires no access to the authors' private Shockwave checkout or to the other paper baselines.
+Run these commands in Bash at the artifact repository root. This experiment builds its own inputs and uses the C++ prover in `src/shockwave/`. The compiler fetch uses Git over SSH. Use a GitHub account with read access to `bass-research-group/zera-compiler` and `bass-research-group/zera-hpca27-artifact`.
 
 Install a host C/C++ toolchain with C++20 libstdc++ headers, CMake and Ninja, Python 3.10+, Git, Linux `taskset`, and the CUDA 12.9 toolkit including the driver development library. The reference build used Ubuntu 24.04, host Clang 18, and LLD 19. Allow network access to GitHub for compiler, runtime and prover dependencies. The compiler install is the expensive step and is reusable across Shockwave experiments.
 
@@ -65,7 +65,7 @@ Set up the baselines and inputs (any machine, nezha included):
 ```sh
 scripts/setup_full.sh             # submodules, patched baseline checkouts in deps/third_party,
                                   # ICICLE (BN254, BLS12-377, BLS12-381) and Zeknox builds,
-                                  # MSM inputs (generated) and cpp-msm inputs (Git LFS, ~2 GB)
+                                  # MSM inputs (generated) and cpp-msm inputs (artifact Git LFS, 924 MB at default sizes)
 python3 -m venv .venv && .venv/bin/pip install pandas matplotlib numpy
 ```
 
@@ -105,8 +105,8 @@ src/kernels/            NTT / MSM / Merkle / sumcheck kernels and baseline harne
 src/shockwave/          Shockwave prover (6d6471d snapshot + native preset and f2f4556 source updates)
 src/orion/standalone/   Orion: C++ vanilla (orion_gkr.cpp), Zera CPU (zera_gkr_cpu.cpp),
                         Zera GPU (zera_gkr_gpu.cpp)
-src/plonky3/            Plonky3 C++ translation (MMRROOO/zera-plonky3 @ b4c045b)
-src/cpp-msm/            twisted-Edwards CPU MSM (ma-chengyuan/cpp-msm @ 05f4194 + local patch)
+src/plonky3/            vendored Plonky3 C++ translation (source revision b4c045b)
+src/cpp-msm/            vendored twisted-Edwards CPU MSM (source revision 05f4194 + local patch)
 src/kernels/msm/inputs/ generator / converter for the shared MSM inputs
 baselines/              submodules (shared with the Tables VII-IX harness)
 third_party/versions.lock   pinned commits of compilers and patched baselines
@@ -115,7 +115,7 @@ patches/                local changes on top of those commits (+ *-files/: added
 
 ## Toolchain
 
-All Zera workloads use the same Clang 19.1.2 install, built from `ma-chengyuan/kitsune` at `fd534b8fc8dc`. The reference CUDA toolkit is 12.9. The driver JITs the embedded `sm_80` PTX on the RTX 5080.
+All Zera workloads use the same Clang 19.1.2 install, built from `bass-research-group/zera-compiler` at the `kitsune-native` revision in `third_party/versions.lock`. Its compiler and runtime sources match the measured `fd534b8fc8dc` revision. The reference CUDA toolkit is 12.9. The driver JITs the embedded `sm_80` PTX on the RTX 5080.
 
 | Compiler mode | Workloads |
 | --- | --- |
@@ -123,7 +123,7 @@ All Zera workloads use the same Clang 19.1.2 install, built from `ma-chengyuan/k
 | `clang++ -fopencilk` | CPU Cilk implementations and the C++ side of the handwritten Shockwave CUDA control. |
 | `clang++ -ftapir=cuda` | Standalone NTT and short-Weierstrass MSM sources use unannotated Kitsune `forall` loops on the GPU. The `scripts/zera-cuda-cxx` helper selects the installed bitcode and libraries. Set `CUDA_HOME` to the toolkit used to build this compiler. |
 
-The original compiler pins remain in `third_party/versions.lock` for historical comparisons.
+The group compiler repository also contains the original OpenCilk and Kitsune commits. `scripts/fetch_compilers.sh legacy` checks out the three historical compiler pins in `third_party/versions.lock` for comparison.
 
 ## Paper results -> scripts
 
@@ -162,7 +162,7 @@ scripts. Their run/paper ratios are in `results/run/comparison.txt`.
 
 Recovered or confirmed sources, so each result has a script that produces it:
 
-- **Shockwave Rust reference**: ma-chengyuan/Spartan branch `shockwave-bn254` @ `e8f9021`
+- **Shockwave Rust reference** uses the artifact’s `baseline-history/shockwave-rs` branch. Its benchmark source is Spartan `e8f9021`
   (Spartan + Ligero PCS over BN254, lcpc submodule @ `02900c1`). Profiler `snark`, timer
   `SNARK::prove`, built with `--features "profile multicore"`. "Rust serial" sets
   `RAYON_NUM_THREADS=1`. Fetched as `shockwave-rs`.

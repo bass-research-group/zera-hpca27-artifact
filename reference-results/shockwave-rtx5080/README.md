@@ -2,7 +2,7 @@
 
 The November 26, 2026 rehearsal recorded 40 verified proofs. The runner confirmed a CUDA kernel launch in a separate traced proof, warmed up three times at 2²⁰ constraints, then ran ten independent processes at each measured size. Each process generated and verified a BN254 Shockwave proof for a synthetic R1CS instance. The table uses the arithmetic mean of `proof_s`, the time inside `spartan_prove`. The CSV also includes the first `spark_hyrax` phase timer from each process. [Per-proof timings](rtx5080-table-xi.csv)
 
-The rehearsal built Shockwave at `f2f455642bbbed4bdc63968c8863bc8058c2f0b4` with Zera Clang 19.1.2 from Kitsune at `fd534b8fc8dcaabc3c2cf04ebe9ffefdf4b347a2`. The build used the per-row Ligero NTT, fused reducers and deferred synchronization, with NTT deferred synchronization disabled. It used `RelWithDebInfo` (`-O2`) and embedded `sm_80` PTX for the driver to JIT. [Rehearsal guide](https://github.com/ma-chengyuan/zksnarks/blob/1b7de0f8de37a32320de9a38aaf254f3ec856056/benchmarks/ARTIFACT.md)
+The rehearsal built Shockwave at `f2f455642bbbed4bdc63968c8863bc8058c2f0b4` with Zera Clang 19.1.2 from Kitsune at `fd534b8fc8dcaabc3c2cf04ebe9ffefdf4b347a2`. The build used the per-row Ligero NTT, fused reducers and deferred synchronization, with NTT deferred synchronization disabled. It used `RelWithDebInfo` (`-O2`) and embedded `sm_80` PTX for the driver to JIT. [Rehearsal guide](../../REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
 
 | Component | Rehearsal configuration |
 | --- | --- |

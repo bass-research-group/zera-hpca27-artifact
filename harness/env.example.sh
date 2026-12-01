@@ -22,7 +22,7 @@ export ICICLE_BACKEND_INSTALL_DIR=${ICICLE_BACKEND_INSTALL_DIR:-$ICICLE_ROOT/lib
 export RUST_TOOLCHAIN=${RUST_TOOLCHAIN:-1.93.1}
 
 # cpp-msm test data (ZPrize format: points/, scalars/, outputs/), from the
-# Git LFS data of ma-chengyuan/cpp-msm; see scripts/fetch_msm_inputs.sh.
+# Table IX input data from this artifact. See scripts/fetch_msm_inputs.sh.
 export CPP_MSM_INPUTS=${CPP_MSM_INPUTS:-}
 
 # CPU threads for CPU columns (the paper used all 20 cores).

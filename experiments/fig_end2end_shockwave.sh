@@ -9,7 +9,7 @@
 #     cuda     : SPARTAN_CUDA=1 (hand-written CUDA)
 #   build "zera" (installed Zera compiler, native -fzera):
 #     zera_gpu                                            (paper column "kitsune")
-#   rust / rust-serial : Rust reference = ma-chengyuan/Spartan @ shockwave-bn254 (e8f9021,
+#   rust / rust-serial : Rust reference = baselines/shockwave-rs (Spartan e8f9021,
 #                        "introduce SPARTAN_N env var", 2025-04-09; lcpc submodule 02900c1),
 #                        profiler `snark` built with --features "profile multicore";
 #                        rust-serial = RAYON_NUM_THREADS=1 (as benchmark.py). Fetched by

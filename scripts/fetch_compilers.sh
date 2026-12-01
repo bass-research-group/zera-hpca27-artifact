@@ -15,12 +15,8 @@ fetch_compiler() {
 
   if [[ ! -e "$dest/.git" ]]; then
     log "fetch $name -> $dest"
-    if [[ "$name" == kitsune-native ]]; then
-      git init -q "$dest"
-      git -C "$dest" remote add origin "$url"
-    else
-      git clone --filter=blob:none --no-checkout "$url" "$dest"
-    fi
+    git init -q "$dest"
+    git -C "$dest" remote add origin "$url"
   fi
   if ! git -C "$dest" cat-file -e "$commit^{commit}" 2>/dev/null; then
     git -C "$dest" fetch -q --depth=1 "$url" "$commit"

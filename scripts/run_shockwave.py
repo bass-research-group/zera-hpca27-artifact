@@ -5,8 +5,8 @@
 Usage: run_shockwave.py --out OUT.csv --ns 16 17 ... --runs 10
                         --variant name:/path/to/cu-zksnark[:ENV=V[,ENV=V]] ...
 Writes one row per (variant, n, run) to OUT_raw.csv, minima to OUT.csv and means to OUT_mean.csv.
-A variant with RUST=1 in its env is the Rust reference (ma-chengyuan/Spartan
-@ shockwave-bn254, profiler binary `snark`, timer `SNARK::prove`), as
+A variant with RUST=1 in its env is the Rust reference (baselines/shockwave-rs,
+profiler binary `snark`, timer `SNARK::prove`), as
 src/shockwave/benchmarks/utils.py:run_benchmark_rust_once.
 --merge keeps the columns/rows of other variants already in the output files.
 """

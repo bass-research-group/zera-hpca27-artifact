@@ -64,7 +64,7 @@ git clone git@github.com:bass-research-group/zera-hpca27-artifact.git
 cd zera-hpca27-artifact
 scripts/setup_baselines.sh   # submodules at the pinned commits, benchmark patches, Cargo.lock files
 scripts/build_icicle.sh      # ICICLE's open-source part (BN254), used by the Zera BN254 drivers
-scripts/fetch_msm_inputs.sh  # Table IX twisted-Edwards test vectors (Git LFS, about 2 GB)
+scripts/fetch_msm_inputs.sh  # Table IX twisted-Edwards test vectors (artifact Git LFS, 924 MB for sizes 18–20)
 ```
 
 `setup_baselines.sh` is safe to rerun. If you already have a `cpp-msm`
