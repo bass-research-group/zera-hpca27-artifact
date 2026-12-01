@@ -52,7 +52,7 @@ The LaTeX table is in `results/table.tex`.
 `zeknox_poseidon1.cu` calls the original GPU API
 `fill_digests_buf_linear_gpu_with_gpu_ptr` with `HashPoseidonBN128`.
 The tree kernels, 64-thread block policy, hash code, and field arithmetic
-are compiled unchanged from `../../zeknox/native`. Only the relevant
+are compiled unchanged from `baselines/zeknox/native`. Only the relevant
 library sources are built, avoiding unrelated NTT/MSM dependencies.
 CUDA uses separate compilation, as in the upstream CMake configuration;
 device LTO is not enabled.
@@ -132,10 +132,11 @@ python3 run.py > results/run.log 2>&1
 
 The `build/` and `results/` directories are included in the workspace.
 If starting with neither directory, create them before redirecting logs.
-Override `OPENCILK_PATH`, `KITSUNE_PATH`, `CUDA_HOME`, and `OCK` for a
-different installation. Defaults point to the installed Ubuntu toolchain.
-`run.py` also records the default toolchain paths; update these paths if
-collecting metadata for a different installation.
+Build the native compiler with `scripts/build_compilers.sh` from the artifact
+root or set `ZERA_PREFIX` to its install prefix. Set `CUDA_HOME` to choose a
+different toolkit and `CUDA_ARCH` to choose the Zeknox GPU target. The defaults
+are CUDA 12.9 and `sm_120`. The runner records the selected compiler and toolkit
+versions.
 The standalone binaries accept:
 
 ```text

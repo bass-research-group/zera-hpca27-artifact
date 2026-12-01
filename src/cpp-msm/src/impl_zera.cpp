@@ -83,30 +83,32 @@ void impl_zera(const std::filesystem::path &point_path, const std::filesystem::p
     cilk_for (size_t w = 0; w < N_WINDOWS; w++) {
         std::span<uint32_t> bucket_idx = split_scalars_span[w];
 
-        std::vector<std::atomic<int>> bucket_size(1 << WINDOW_SIZE);
+        std::vector<int> bucket_size(1 << WINDOW_SIZE);
         cilk_gpu_for (size_t i = 0; i < scalars.size(); i++) {
             // Histogram
-            bucket_size[bucket_idx[i]].fetch_add(1, std::memory_order_relaxed);
+            std::atomic_ref(bucket_size[bucket_idx[i]]).fetch_add(1, std::memory_order_relaxed);
         }
 
+        // The histogram loop has synchronized, so this phase only reads its counts.
         auto bucket_offset = std::make_unique_for_overwrite<int[]>(1 << WINDOW_SIZE);
         scanner<decltype(bucket_offset)> scan_bucket_offset(bucket_offset);
         cilk_gpu_for (size_t i = 0; i < (1 << WINDOW_SIZE); i++) {
             auto v = scan_bucket_offset.view(bucket_offset, i);
-            *v += i ? bucket_size[i].load(std::memory_order_relaxed) : 0;
+            *v += i ? bucket_size[i] : 0;
         }
 
         const size_t total_size = bucket_offset.get()[(1 << WINDOW_SIZE) - 1];
 
-        std::vector<std::atomic<int>> bucket_start(1 << WINDOW_SIZE);
+        // Each start offset has one writer. Reordering starts after this loop completes.
+        std::vector<int> bucket_start(1 << WINDOW_SIZE);
         cilk_gpu_for (size_t i = 1; i < (1 << WINDOW_SIZE); i++) {
-            bucket_start[i].store(bucket_offset[i - 1], std::memory_order_relaxed);
+            bucket_start[i] = bucket_offset[i - 1];
         }
 
         auto reordered = std::make_unique_for_overwrite<size_t[]>(total_size);
         cilk_gpu_for (size_t i = 0; i < scalars.size(); i++) {
             if (const uint32_t key = bucket_idx[i]; key) {
-                int idx = bucket_start[key].fetch_add(1, std::memory_order_relaxed);
+                int idx = std::atomic_ref(bucket_start[key]).fetch_add(1, std::memory_order_relaxed);
                 reordered[idx] = i;
             }
         }
