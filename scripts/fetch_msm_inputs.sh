@@ -67,6 +67,7 @@ else
   read -r repo commit < <(awk '$1 == "cpp-msm-inputs" && $2 == "input" { print $3, $4 }' "$root/third_party/versions.lock") ||
     die "missing cpp-msm-inputs pin in third_party/versions.lock"
   git init -q "$stage"
+  git -C "$stage" lfs install --local >/dev/null
   git -C "$stage" remote add origin "${CPP_MSM_REPO:-$repo}"
   git -C "$stage" fetch -q --depth=1 --no-tags origin "$commit"
   GIT_LFS_SKIP_SMUDGE=1 git -C "$stage" checkout -q --detach FETCH_HEAD
