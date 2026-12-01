@@ -3,8 +3,8 @@
 // Recovered from Cursor local history (zera_gkr.cpp snapshot 2026-03-31 21:33,
 // kept verbatim in zera_gkr_gpu_2026-03-31.orig.cpp); zera_gkr.cpp was rewritten on
 // 2026-04-07 to a different Orion variant (expander + code switching).
-// Only change: the ICICLE runtime was used solely to check/select a CUDA device
-// (no ICICLE kernels); that check needs the discontinued ICICLE licence, so it is removed.
+// The original used ICICLE for device selection. The native Zera runtime
+// selects the CUDA device and launches Orion's GPU loops.
 #define NDEBUG
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +15,8 @@
 #include <ctime>
 #include <vector>
 #include <ctimer.h>
+
+#include "benchmark_options.hpp"
 
 #ifdef DEFERRED_SYNC_ENABLED
 extern "C" void __kitcuda_sync_current_stream();   // Kitsune runtime (as include/cilk.h)
@@ -1503,7 +1505,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-fri") {
         srand(42);
@@ -1550,7 +1552,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-merkle") {
         srand(42);
@@ -1590,7 +1592,7 @@ int main(int argc, char **argv) {
         }
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-rs") {
         srand(42);
@@ -1646,34 +1648,37 @@ int main(int argc, char **argv) {
 
         printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
     if (argc > 1 && std::string(argv[1]) == "--verify-gkr") {
         srand(42);
+        bool all_ok = true;
         for (int logn = 8; logn <= 16; logn++) {
             GKR g; g.gen(3, logn); g.alloc(logn); g.eval();
             bool ok = verify_gkr(g);
+            all_ok &= ok;
             printf("logn=%d gen: %s\n", logn, ok ? "PASS" : "FAIL");
             g.cleanup();
         }
         for (int logn = 8; logn <= 16; logn++) {
             GKR g; g.gen_mixed(3, logn); g.alloc(logn); g.eval();
             bool ok = verify_gkr(g);
+            all_ok &= ok;
             printf("logn=%d mixed: %s\n", logn, ok ? "PASS" : "FAIL");
             g.cleanup();
         }
+        printf("Overall: %s\n", all_ok ? "ALL PASS" : "SOME FAILED");
         fflush(stdout);
-        _Exit(0);
+        _Exit(all_ok ? EXIT_SUCCESS : EXIT_FAILURE);
     }
 
     srand(time(NULL));
 
-    // Paper run (2026-03-31): sizes {16..21} (the session set these before running; the
-    // recovered snapshot predates that edit and had {12..22}). ORION_SIZES="a b c" overrides.
-    std::vector<int> sizes = {16, 17, 18, 19, 20, 21};
-    if (const char *e = std::getenv("ORION_SIZES")) {
-        sizes.clear();
-        for (char *q = (char *)e; *q;) { char *end; long v = strtol(q, &end, 10); if (end == q) break; sizes.push_back((int)v); q = end; }
+    const auto sizes = benchmark_sizes(LOG_SLICE_NUM + 2, 22);
+    if (sizes.empty()) {
+        std::fprintf(stderr, "ORION_SIZES must contain sizes %d through 22\n",
+                     LOG_SLICE_NUM + 2);
+        return EXIT_FAILURE;
     }
     int trials = 3;
     for (int s : sizes) run_bench(s, trials);
