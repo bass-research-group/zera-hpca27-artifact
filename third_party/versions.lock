@@ -26,6 +26,9 @@ Plonky3       baseline https://github.com/Plonky3/Plonky3.git                c83
 # Rust Shockwave reference (Fig. perf-end2end (a) rust / rust-serial); lcpc submodule @ 02900c1
 shockwave-rs  baseline https://github.com/ma-chengyuan/Spartan.git           e8f90218bbad82f6a784a66b71612c660016ff8c
 
+# Native Zera driver and runtimes used for Shockwave and the compiler smoke suite.
+kitsune-native compiler https://github.com/ma-chengyuan/kitsune.git          fd534b8fc8dcaabc3c2cf04ebe9ffefdf4b347a2
+# Legacy toolchains for the other artifact workloads.
 kitsune-cma   compiler https://github.com/ma-chengyuan/kitsune.git           049800bad40e785ef5f85cd9aea6a940caf122d6
 kitsune-ntt   compiler https://github.com/MMRROOO/kitsune.git                85ae825fa6698c6f479620a64e951edcdb4d22aa
 opencilk      compiler https://github.com/ma-chengyuan/opencilk-project.git  b644df12986682b8dda843542a65839916798245

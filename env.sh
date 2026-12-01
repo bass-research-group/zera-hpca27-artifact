@@ -21,7 +21,12 @@ export NCU="${NCU:-$CUDA_HOME/bin/ncu}"
 # JIT-compiled by the driver for the RTX 5080 (sm_120).
 export CUDAABI_TARGET="${CUDAABI_TARGET:-sm_80}"
 
-# --- Zera compilers (two builds, see REPRODUCE-ALL.md "Toolchain") -----------------
+# --- Native Zera compiler for Shockwave ---------------------------------
+export ZERA_COMPILER_SOURCE="${ZERA_COMPILER_SOURCE:-$ZERA_DEPS/kitsune-native}"
+export ZERA_COMPILER_BUILD="${ZERA_COMPILER_BUILD:-$ZERA_DEPS/build-kitsune-native}"
+export ZERA_PREFIX="${ZERA_PREFIX:-$ZERA_DEPS/zera}"
+
+# --- Legacy Zera compilers (see REPRODUCE-ALL.md "Toolchain") -------------
 # ZERA_CC_ROOT : Kitsune+OpenCilk (ma-chengyuan/kitsune @ cma/opencilk-integration
 #                + patches/kitsune-cma-naive-atomics.patch). Protocols, sumcheck,
 #                MSM, Merkle.
