@@ -7,7 +7,7 @@
 #   scripts/build_icicle.sh        # -> baselines/icicle/build (ICICLE_BUILD)
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-src="$root/baselines/icicle"
+src="${ICICLE_ROOT:-$root/baselines/icicle}"
 cmake -S "$src/icicle" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCURVE=bn254 -DHASH=ON
-cmake --build "$src/build" -j "$(nproc)"
+cmake --build "$src/build" -j "${JOBS:-$(nproc)}"
 ls "$src/build"/libicicle_*.so

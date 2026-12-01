@@ -1,17 +1,6 @@
-# Zera artifact environment. Source this file; every experiment script does.
-#
-# Baselines come from the baselines/ submodules (scripts/setup_full.sh puts the
-# patched checkouts in ./deps/third_party). Compilers default to ./deps
-# (scripts/fetch_compilers.sh, scripts/build_compilers.sh); on the evaluation
-# machine (nezha) env.nezha.sh points at the prebuilt compilers instead. It is
-# sourced automatically when present and the host name matches.
-
+# Environment for the artifact experiments. Use the same install layout on every host.
 export ZERA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ZERA_DEPS="${ZERA_DEPS:-$ZERA_ROOT/deps}"
-
-if [ "$(hostname -s)" = "nezha" ] && [ -f "$ZERA_ROOT/env.nezha.sh" ] && [ -z "${ZERA_NO_HOST_ENV:-}" ]; then
-  source "$ZERA_ROOT/env.nezha.sh"
-fi
 
 # --- CUDA ---------------------------------------------------------------
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.9}"
@@ -21,40 +10,10 @@ export NCU="${NCU:-$CUDA_HOME/bin/ncu}"
 # JIT-compiled by the driver for the RTX 5080 (sm_120).
 export CUDAABI_TARGET="${CUDAABI_TARGET:-sm_80}"
 
-# --- Native Zera compiler for Shockwave ---------------------------------
+# --- Native Zera compiler and runtimes ----------------------------------
 export ZERA_COMPILER_SOURCE="${ZERA_COMPILER_SOURCE:-$ZERA_DEPS/kitsune-native}"
 export ZERA_COMPILER_BUILD="${ZERA_COMPILER_BUILD:-$ZERA_DEPS/build-kitsune-native}"
 export ZERA_PREFIX="${ZERA_PREFIX:-$ZERA_DEPS/zera}"
-
-# --- Legacy Zera compilers (see REPRODUCE-ALL.md "Toolchain") -------------
-# ZERA_CC_ROOT : Kitsune+OpenCilk (ma-chengyuan/kitsune @ cma/opencilk-integration
-#                + patches/kitsune-cma-naive-atomics.patch). Protocols, sumcheck,
-#                MSM, Merkle.
-# ZERA_NTT_CC_ROOT : Kitsune with the NTT lowering work (MMRROOO/kitsune @ main).
-#                NTT kernels / ablation.
-export ZERA_CC_ROOT="${ZERA_CC_ROOT:-$ZERA_DEPS/kitsune/build}"
-export ZERA_NTT_CC_ROOT="${ZERA_NTT_CC_ROOT:-$ZERA_DEPS/kitsune-ntt/build}"
-export OPENCILK_ROOT="${OPENCILK_ROOT:-$ZERA_DEPS/opencilk-project/build}"
-# names expected by src/kernels/ock++.py
-export KITSUNE_PATH="$ZERA_CC_ROOT"
-export OPENCILK_PATH="$OPENCILK_ROOT"
-
-# OpenCilk runtime: the runtime built in OPENCILK_ROOT does not match the ABI its
-# frontend emits (__cilkrts_reducer_lookup/register_64). Plain OpenCilk builds
-# therefore use the Cilk runtime + ABI bitcode shipped with Kitsune, which do
-# match (and are the ones ock++/Kitsune link). See REPRODUCE-ALL.md "Toolchain".
-# Only the Cilk headers and libs are taken from Kitsune: pointing
-# --opencilk-resource-dir at Kitsune's whole clang resource dir would put its
-# builtin headers ahead of libstdc++ and break <cstdint>.
-export OPENCILK_RT_DIR="${OPENCILK_RT_DIR:-$ZERA_ROOT/build/opencilk-rt}"
-if [ ! -e "$OPENCILK_RT_DIR/lib" ]; then
-  mkdir -p "$OPENCILK_RT_DIR/include"
-  ln -sfn "$ZERA_CC_ROOT/lib/clang/19/include/cilk" "$OPENCILK_RT_DIR/include/cilk"
-  ln -sfn "$ZERA_CC_ROOT/lib/clang/19/lib" "$OPENCILK_RT_DIR/lib"
-fi
-export OPENCILK_RT_FLAGS="--opencilk-resource-dir=$OPENCILK_RT_DIR"
-export OPENCILK_RT_LIB="$ZERA_CC_ROOT/lib/clang/19/lib/x86_64-unknown-linux-gnu"
-export OPENCILK_CXX="$ZERA_ROOT/scripts/opencilk-cxx"
 
 # --- Baselines -----------------------------------------------------------
 export ICICLE_ROOT="${ICICLE_ROOT:-$ZERA_ROOT/baselines/icicle}"
@@ -73,8 +32,10 @@ export ZERA_PY="${ZERA_PY:-$ZERA_ROOT/.venv/bin/python}"
 export ZERA_INC="$ZERA_ROOT/src/kernels/include"
 export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_ROOT/build${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_ROOT/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export RESULTS="${RESULTS:-$ZERA_ROOT/results/run}"
+RESULTS="${RESULTS:-$ZERA_ROOT/results/run}"
 mkdir -p "$RESULTS"
+RESULTS=$(realpath "$RESULTS")
+export RESULTS
 
 # Quick mode (run_quick.sh) shrinks sweeps and trial counts.
 export ZERA_QUICK="${ZERA_QUICK:-0}"
