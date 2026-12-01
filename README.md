@@ -18,6 +18,10 @@ Intel Core Ultra 7 265F (20 cores) and CUDA 12.9.
 | `reference-results/` | Raw logs from the paper's runs, where we have them |
 | `scripts/` | Setup: baselines and patches, the ICICLE build, the MSM inputs |
 
+## Shockwave and the native Zera compiler
+
+For Table XI, build the pinned Clang 19 compiler and run the vendored prover on one NVIDIA GPU. The guide includes the commands for a fresh checkout, a quick verified proof, the full RTX 5080 sweep and the test machine specifications. [Shockwave quick start](REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
+
 ## Full reproduction: every table and figure
 
 `REPRODUCE-ALL.md` describes a second set of scripts that regenerates every
@@ -29,6 +33,8 @@ Zera Poseidon CPU, Yrrid GPU MSM, Zera WS GPU/CPU MSM).
 
 ```bash
 scripts/setup_full.sh             # baselines (from baselines/), ICICLE, MSM inputs
+scripts/fetch_compilers.sh && scripts/build_compilers.sh  # native Shockwave compiler
+# See REPRODUCE-ALL.md for the legacy compiler setup used by the other experiments.
 ./run_all.sh                      # all experiments, then plots and run/paper ratios
 ./run_all.sh tab_ntt fig_memory   # a subset; see experiments/
 ```

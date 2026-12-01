@@ -14,12 +14,28 @@ results/expected/ and suffixed with "*" in the comparison report.
 """
 import csv, math, sys
 from pathlib import Path
+from statistics import geometric_mean
 
 ROOT = Path(__file__).resolve().parents[1]
 EXP = ROOT / "results" / "expected"
 RECORDED_ONLY = {"bn254_b1_icicle", "bn254_b16_icicle", 
                  "blake3_gpu_icicle",
                  "spartan-icicle-cpu", "spartan-icicle-gpu"}
+SHOCKWAVE_GPUS = [
+    ("RTX 3080 (Mobile)", "rtx3080_mobile_s"),
+    ("A2000 Ada", "a2000_ada_s"),
+    ("A4000 Ada", "a4000_ada_s"),
+    ("RTX 5080", "rtx5080_s"),
+]
+SHOCKWAVE_GPU_COLUMNS = {
+    "rtx 3080 (mobile)": "rtx3080_mobile_s",
+    "rtx 3080 laptop gpu": "rtx3080_mobile_s",
+    "a2000 ada": "a2000_ada_s",
+    "rtx 2000 ada generation": "a2000_ada_s",
+    "a4000 ada": "a4000_ada_s",
+    "rtx 4000 ada generation": "a4000_ada_s",
+    "rtx 5080": "rtx5080_s",
+}
 
 
 def read(path):
@@ -104,6 +120,56 @@ def _long_to_wide(rows):
     return list(wide.values())
 
 
+def _shockwave_gpu_column(gpu):
+    model = gpu.casefold().removeprefix("nvidia ").removeprefix("geforce ")
+    return SHOCKWAVE_GPU_COLUMNS.get(model)
+
+
+def compare_shockwave(expected, measured):
+    paper = {r["log2_constraints"]: r for r in expected}
+    profiles = {}
+    for r in measured:
+        profiles.setdefault((r["gpu"], r["mode"]), []).append(r)
+    print("\n## tab_shockwave_gpus  (mean proof time in seconds)")
+    if not profiles:
+        print("  no completed measurements")
+    for (gpu, mode), rows in profiles.items():
+        column = _shockwave_gpu_column(gpu)
+        description = "quick smoke test" if mode == "quick" else mode
+        print(f"  {gpu} [{description}]")
+        print("    Constraints     Proofs     Run (s)   Paper (s)   Run / paper")
+        for r in sorted(rows, key=lambda r: int(r["log2_constraints"])):
+            size = r["log2_constraints"]
+            run = float(r["mean_s"])
+            expected_s = paper.get(size, {}).get(column)
+            paper_cell = expected_s or "—"
+            ratio = f"{run / float(expected_s):.2f}x" if expected_s and mode == "full" else "—"
+            print(f"    {'2^' + size:<11} {r['runs']:>10} {run:>11.6f} {paper_cell:>11} {ratio:>13}")
+
+
+def shockwave_wide(measured):
+    mode = "quick" if measured and all(r["mode"] == "quick" for r in measured) else "full"
+    timings = {
+        (r["log2_constraints"], _shockwave_gpu_column(r["gpu"])): r["mean_s"]
+        for r in measured if r["mode"] == mode
+    }
+    cols = [col for _, col in SHOCKWAVE_GPUS]
+    sizes = [
+        r["log2_constraints"] for r in read(EXP / "tab_shockwave_gpus.csv")
+        if r["log2_constraints"] != "speedup"
+    ]
+    rows = [
+        {"log2_constraints": size, **{col: timings.get((size, col)) for col in cols}}
+        for size in sizes
+    ]
+    baseline = cols[0]
+    speedup = {"log2_constraints": "speedup"}
+    for col in cols:
+        if mode == "full" and all(r[col] and r[baseline] for r in rows):
+            speedup[col] = geometric_mean(float(r[baseline]) / float(r[col]) for r in rows)
+    return rows + [speedup], mode
+
+
 def compare(results_dir):
     results_dir = Path(results_dir)
     for e in sorted(EXP.glob("*.csv")):
@@ -111,6 +177,9 @@ def compare(results_dir):
         if not r.exists():
             print(f"\n## {e.stem}: not run"); continue
         er, rr = read(e), read(r)
+        if e.stem == "tab_shockwave_gpus" and (not rr or "gpu" in rr[0]):
+            compare_shockwave(er, rr)
+            continue
         if "implementation" in er[0]:
             er, rr = _long_to_wide(er), _long_to_wide(rr)
         alias = ALIASES.get(e.stem, {})
@@ -161,6 +230,9 @@ TABLES = {
         ("", [("Naive atomics", "naive_atomics_ms"), ("Hierarchical reducer", "hierarchical_ms"),
               ("Hierarchical reducer + Fusion", "hierarchical_fused_ms")]),
     ]),
+    "tab_shockwave_gpus": ("Zera-GPU Shockwave proof time (s) across GPUs.", [
+        ("", SHOCKWAVE_GPUS),
+    ]),
 }
 
 
@@ -179,6 +251,14 @@ def _cell(v, starred):
     return t + ("$^*$" if starred else "")
 
 
+def _shockwave_cell(value, speedup):
+    if value is None:
+        return "--"
+    if speedup:
+        return f"{float(value):.2f}$\\times$"
+    return f"{float(value):.3f}"
+
+
 def latex(results_dir, out_dir):
     results_dir, out_dir = Path(results_dir), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -187,6 +267,11 @@ def latex(results_dir, out_dir):
         if not src.exists():
             print(f"skip {name}: {src} not found"); continue
         rows = read(src)
+        shockwave = name == "tab_shockwave_gpus"
+        if shockwave and (not rows or "gpu" in rows[0]):
+            rows, mode = shockwave_wide(rows)
+            if mode == "quick":
+                caption += " Quick-run timings."
         key = list(rows[0].keys())[0]
         ncol = sum(len(g[1]) for g in groups)
         lines = ["% generated by scripts/make_tables.py latex -- do not edit",
@@ -199,17 +284,25 @@ def latex(results_dir, out_dir):
                 hdr.append(f"\\multicolumn{{{len(cols)}}}{{c}}{{{title}}}")
                 rules.append(f"\\cmidrule(lr){{{c}-{c + len(cols) - 1}}}"); c += len(cols)
             lines += [" & ".join(hdr) + " \\\\", " ".join(rules)]
-        lines.append(" & ".join(["Size"] + [lab for _, cols in groups for lab, _ in cols]) + " \\\\")
+        size_label = "Input size" if shockwave else "Size"
+        lines.append(" & ".join([size_label] + [lab for _, cols in groups for lab, _ in cols]) + " \\\\")
         lines.append("\\midrule")
         for r in rows:
-            cells = [f"$2^{{{r[key]}}}$"]
+            speedup = shockwave and r[key] == "speedup"
+            if speedup:
+                lines.append("\\midrule")
+            cells = ["\\textbf{Speedup}" if speedup else f"$2^{{{r[key]}}}$"]
             for _, cols in groups:
                 for _, col in cols:
-                    cells.append(_cell(r.get(col), col in RECORDED_ONLY))
+                    if shockwave:
+                        cells.append(_shockwave_cell(r.get(col), speedup))
+                    else:
+                        cells.append(_cell(r.get(col), col in RECORDED_ONLY))
             lines.append(" & ".join(cells) + " \\\\")
-        lines += ["\\bottomrule", "\\end{tabular}",
-                  "\\\\[2pt]{\\scriptsize $^*$ recorded value, not re-run (see REPRODUCE-ALL.md)}",
-                  "\\end{table}"]
+        lines += ["\\bottomrule", "\\end{tabular}"]
+        if not shockwave:
+            lines.append("\\\\[2pt]{\\scriptsize $^*$ recorded value, not re-run (see REPRODUCE-ALL.md)}")
+        lines.append("\\end{table}")
         (out_dir / f"{name}.tex").write_text("\n".join(lines) + "\n")
         print(f"wrote {out_dir / (name + '.tex')}")
 
