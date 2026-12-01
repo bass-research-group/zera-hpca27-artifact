@@ -34,22 +34,22 @@ The Rust `p3-keccak-air` example was updated to accept both
 `--num-hashes N` and `--num-hashes=N`, retain 1,365 as its default, and print
 the same trace, prove, trace+prove, and verify phases.
 
-From `cpp-Plonky3`, the binaries were built with:
+For these historical commands, set `KITSUNE_BUILD` and `OPENCILK_BUILD` to the absolute build directories for the original compilers. The C++ binaries were built from the Plonky3 source directory.
 
 ```bash
-make BUILD=release KITBUILD=/home/ubuntu/kitsune/build example example-gpu
+make BUILD=release KITBUILD="$KITSUNE_BUILD" example example-gpu
 ```
 
 Representative C++ runs for each `N` in `512 1024 2048 4096 8192 16384`:
 
 ```bash
-LD_LIBRARY_PATH=/home/ubuntu/opencilk-project/build/lib/clang/19/lib/x86_64-unknown-linux-gnu \
+LD_LIBRARY_PATH=$OPENCILK_BUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu \
   CILK_NWORKERS=1 build/release/prove_baby_bear_sha256 --num-hashes N
 
-LD_LIBRARY_PATH=/home/ubuntu/opencilk-project/build/lib/clang/19/lib/x86_64-unknown-linux-gnu \
+LD_LIBRARY_PATH=$OPENCILK_BUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu \
   CILK_NWORKERS=20 build/release/prove_baby_bear_sha256 --num-hashes N
 
-LD_LIBRARY_PATH=/home/ubuntu/kitsune/build/lib/clang/19/lib:/home/ubuntu/kitsune/build/lib/clang/19/lib/x86_64-unknown-linux-gnu:/usr/local/cuda/lib64 \
+LD_LIBRARY_PATH=$KITSUNE_BUILD/lib/clang/19/lib:$KITSUNE_BUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu:/usr/local/cuda/lib64 \
   CILK_NWORKERS=20 build/gpu/prove_baby_bear_sha256 --num-hashes N
 ```
 
