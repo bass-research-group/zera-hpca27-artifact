@@ -1,5 +1,7 @@
 // Fusion ablation benchmark - many reducers to show fusion benefit clearly
 #include "icicle/curves/params/bn254.h"
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <vector>
 #include <ctimer.h>
@@ -86,6 +88,21 @@ int main(int argc, char* argv[]) {
     }
     
     scalar_t outputs[NUM_REDUCERS];
+    const char *verify_env = std::getenv("ZERA_VERIFY_ONLY");
+    if (verify_env && std::strcmp(verify_env, "1") == 0) {
+        reduce_16(ptrs.data(), n, outputs);
+        for (int i = 0; i < NUM_REDUCERS; ++i) {
+            scalar_t expected = scalar_t::zero();
+            for (const auto &value : data[i])
+                expected = expected + value;
+            if (outputs[i] != expected) {
+                std::cerr << MODE_NAME << ": reducer " << i << " mismatch\n";
+                return 1;
+            }
+        }
+        std::cout << MODE_NAME << ": verified " << NUM_REDUCERS << " reductions\n";
+        return 0;
+    }
     
     // Warmup
     for (int i = 0; i < 3; i++) {

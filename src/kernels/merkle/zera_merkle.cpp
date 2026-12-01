@@ -5,23 +5,26 @@
 #include <memory>
 #include <sstream>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "blake3.hpp"
 #include "cilk.h"
 #include <ctimer.h>
 
+#include "blake3_merkle_verify.hpp"
+
 #ifndef BLAKE3_OUT_LEN
 #define BLAKE3_OUT_LEN 32
 #endif
 
-// Match ../zksnarks: Scalar = BN254 (4×u64), Hash = 32-byte BLAKE3.
+// Match ../zksnarks: Scalar = BN254 (4×u64), BlakeHash = 32-byte BLAKE3.
 using Scalar = std::array<uint64_t, 4>;
-using Hash = std::array<uint8_t, BLAKE3_OUT_LEN>;
+using BlakeHash = std::array<uint8_t, BLAKE3_OUT_LEN>;
 
 static_assert(sizeof(Scalar) == 32);
 
-std::string bytes_to_hex(const Hash &hash) {
+std::string bytes_to_hex(const BlakeHash &hash) {
     std::ostringstream ss;
     ss << std::hex << std::setfill('0');
     for (uint8_t byte : hash)
@@ -37,11 +40,11 @@ template <typename T> auto next_half(std::span<T> span) -> std::span<T> {
 // Input is column-major (CUDA's layout after transpose): leaf i is
 // input[i * n_rows + 0 .. n_rows).
 double merklize(size_t n_rows, size_t n_cols, const Scalar *input,
-                Hash *root_out = nullptr) {
+                BlakeHash *root_out = nullptr) {
     ctimer_t t;
     ctimer_start(&t);
 
-    std::vector<Hash> hashes(2 * n_cols - 1);
+    std::vector<BlakeHash> hashes(2 * n_cols - 1);
 
     tapir_deferred_sync cilk_gpu_for (int i = 0; i < (int)n_cols; i++) {
         size_t j = 0;
@@ -57,8 +60,8 @@ double merklize(size_t n_rows, size_t n_cols, const Scalar *input,
                            next_data);
     }
 
-    std::span<Hash> prev_layer{hashes.data(), n_cols};
-    std::span<Hash> cur_layer = next_half(prev_layer);
+    std::span<BlakeHash> prev_layer{hashes.data(), n_cols};
+    std::span<BlakeHash> cur_layer = next_half(prev_layer);
     while (cur_layer.size() >= 1) {
         tapir_deferred_sync cilk_gpu_for (int i = 0; i < (int)cur_layer.size();
                                           i++) {
@@ -93,7 +96,7 @@ void run_benchmark(int n_cols, int trials) {
         merklize(n_rows, (size_t)n_cols, input.get());
 
     double total = 0;
-    Hash root{};
+    BlakeHash root{};
     for (int i = 0; i < trials; i++)
         total += merklize(n_rows, (size_t)n_cols, input.get(), &root);
     double ms = total / trials;
@@ -102,7 +105,21 @@ void run_benchmark(int n_cols, int trials) {
     printf("zera,blake3,%d,%.6f,%s\n", n_cols, ms, bytes_to_hex(root).c_str());
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--verify") {
+        using namespace blake3_merkle_verify;
+        static_assert(sizeof(Scalar) == scalar_bytes);
+        auto input = std::make_unique<Scalar[]>(rows * leaves);
+        fill_leaves(input.get(), rows * leaves);
+        if (!write_inputs(argv[2], input.get())) {
+            std::cerr << "Cannot write BLAKE3 verification inputs to " << argv[2] << "\n";
+            return 1;
+        }
+        BlakeHash root{};
+        merklize(rows, leaves, input.get(), &root);
+        std::cout << "root: " << bytes_to_hex(root) << "\n";
+        return 0;
+    }
     const int sizes[] = {1 << 18, 1 << 19, 1 << 20, 1 << 21};
     for (int n : sizes)
         run_benchmark(n, 3);

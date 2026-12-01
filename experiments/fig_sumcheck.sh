@@ -20,9 +20,14 @@ fi
 # ICICLE sumcheck (GPU): try it, fall back to the recorded values on licence failure
 SRC="$ZERA_ROOT/src/kernels/sumcheck"; B=$(build_dir fig_sumcheck)
 D="$RESULTS/fig_sumcheck_parts"; rm -rf "$D"; mkdir -p "$D"   # no stale parts from earlier runs
-[ -n "${SKIP_BUILD:-}" ] || icicle_build "$B/icicle_sumcheck" "$SRC/icicle_sumcheck.cpp"
-if icicle_try "$B/icicle_sumcheck" "$D/icicle.raw.csv" >>"$RESULTS/fig_sumcheck.log"; then
+[ -n "${SKIP_BUILD:-}" ] || icicle_build "$B/icicle_sumcheck" "$SRC/icicle_sumcheck.cpp" bls12_381
+if ic=$(icicle_try "$B/icicle_sumcheck" "$D/icicle.raw.csv"); then
+  printf '%s\n' "$ic" >>"$RESULTS/fig_sumcheck.log"
+  if [[ "$ic" == *"Verification mismatch"* ]]; then die "ICICLE SumCheck verification failed. See $RESULTS/fig_sumcheck.log"; fi
+  [[ -s "$D/icicle.raw.csv" ]] || die "ICICLE SumCheck did not write timings. See $RESULTS/fig_sumcheck.log"
   sed '1s/.*/n,spartan-icicle-gpu/' "$D/icicle.raw.csv" > "$D/icicle.csv"
+else
+  [[ $? == 3 ]] || die "ICICLE SumCheck failed. See $RESULTS/icicle_runs.log"
 fi
 
 # Shockwave spark_hyrax -> figure columns

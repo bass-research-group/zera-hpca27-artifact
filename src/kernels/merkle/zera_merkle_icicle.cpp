@@ -5,9 +5,12 @@
 #include "icicle/hash/blake3.h"
 #include "icicle/curves/params/bn254.h"
 #include <span>
+#include <string_view>
 #include "cilk.h"
 #include "blake3.hpp"
 #include <ctimer.h>
+
+#include "blake3_merkle_verify.hpp"
 using namespace bn254;
 
 using BlakeHash = std::array<uint8_t, BLAKE3_OUT_LEN>;
@@ -25,7 +28,8 @@ template <typename T> auto next_half(std::span<T> span) -> std::span<T> {
     return std::span<T>{span.data() + span.size(), span.size() / 2};
 }
 
-double merklize(size_t n_rows, size_t n_cols, scalar_t* input) {
+double merklize(size_t n_rows, size_t n_cols, scalar_t* input,
+                BlakeHash *root = nullptr) {
 	ctimer_t t;
 	ctimer_start(&t);	
 
@@ -65,6 +69,7 @@ double merklize(size_t n_rows, size_t n_cols, scalar_t* input) {
     }
     sync_current_stream();
 	ctimer_stop(&t);
+    if (root) *root = hashes[2 * n_cols - 2];
 
 	ctimer_measure(&t);
 	long ns = timespec_nsec(t.elapsed);
@@ -94,7 +99,21 @@ void run_benchmark(int num_leaves, int trials) {
               << " ms" << std::endl;
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--verify") {
+        using namespace blake3_merkle_verify;
+        static_assert(sizeof(scalar_t) == scalar_bytes);
+        auto input = std::make_unique<scalar_t[]>(rows * leaves);
+        scalar_t::rand_host_many(input.get(), rows * leaves);
+        if (!write_inputs(argv[2], input.get())) {
+            std::cerr << "Cannot write BLAKE3 verification inputs to " << argv[2] << "\n";
+            return 1;
+        }
+        BlakeHash root{};
+        merklize(rows, leaves, input.get(), &root);
+        std::cout << "root: " << bytes_to_hex(root) << "\n";
+        return 0;
+    }
 	int sizes[] = {1 << 18, 1 << 19, 1 << 20, 1 << 21};
     int trials = 3;
 
