@@ -7,8 +7,15 @@
 #   Goldilocks  batch 16       : sppark, Zeknox, Zera
 # Output: $RESULTS/tab_ntt_raw.csv (impl,field,log_n,batch,ms_per_call)
 #         $RESULTS/tab_ntt.csv     (same layout as results/expected/tab_ntt.csv)
+# Pass --zera-only to build and measure just the four Zera series in the raw CSV.
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
+
+zera_only=0
+if (($#)); then
+  [[ $# == 1 && $1 == --zera-only ]] || die "Usage: $0 [--zera-only]"
+  zera_only=1
+fi
 
 SRC="$ZERA_ROOT/src/kernels/ntt"
 B=$(build_dir tab_ntt_native)
@@ -55,7 +62,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   log "build: Zera NTT Goldilocks (batched)"
   "$NTT_CXX" -std=c++20 -O2 -I"$ZERA_INC" -DZERA_FIELD_GOLDILOCKS \
     "$SRC/zera_ntt_batched.cpp" -o zera_ntt_gl
-  if [[ "$verify_only" != 1 ]]; then
+  if [[ "$verify_only" != 1 && "$zera_only" == 0 ]]; then
     log "build: ICICLE NTT (BN254)"
     icicle_build icicle_ntt_bn254 "$ZERA_ROOT/zera-benchmarks/ntt/ntt_icicle_bench.cpp"
     log "build: sppark NTT"
@@ -102,26 +109,36 @@ run() {  # run <impl> <field> <bin> <log> <batch>
 : > "$RUNLOG"
 for lg in $LOGS; do
   for bt in 1 16; do
-    if ic=$(icicle_try ./icicle_ntt_bn254 "$lg" "$bt" "$TRIALS"); then
-      ms=$(awk -F, 'tolower($1)=="icicle"{print $4; exit}' <<<"$ic")
-      [[ "$ms" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "Missing ICICLE NTT timing at size 2^$lg, batch $bt"
-      echo "icicle,bn254,$lg,$bt,$ms" | tee -a "$RAW"
-    else
-      [[ $? == 3 ]] || die "ICICLE NTT failed at size 2^$lg, batch $bt. See $RESULTS/icicle_runs.log"
-      echo "icicle,bn254,$lg,$bt,LICENSE" | tee -a "$RAW"
+    if [[ "$zera_only" == 0 ]]; then
+      if ic=$(icicle_try ./icicle_ntt_bn254 "$lg" "$bt" "$TRIALS"); then
+        ms=$(awk -F, 'tolower($1)=="icicle"{print $4; exit}' <<<"$ic")
+        [[ "$ms" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "Missing ICICLE NTT timing at size 2^$lg, batch $bt"
+        echo "icicle,bn254,$lg,$bt,$ms" | tee -a "$RAW"
+      else
+        [[ $? == 3 ]] || die "ICICLE NTT failed at size 2^$lg, batch $bt. See $RESULTS/icicle_runs.log"
+        echo "icicle,bn254,$lg,$bt,LICENSE" | tee -a "$RAW"
+      fi
+      run sppark bn254 sppark_ntt_bn254 "$lg" "$bt"
     fi
-    run sppark bn254 sppark_ntt_bn254 "$lg" "$bt"
     run zera   bn254 zera_ntt_bn254   "$lg" "$bt"
   done
-  run sppark bls381 sppark_ntt_bls381 "$lg" 16
-  run cuzk   bls381 cuzk_ntt_bls381   "$lg" 16
-  run bellperson bls381 bellperson_ntt_bls381 "$lg" 16
+  if [[ "$zera_only" == 0 ]]; then
+    run sppark bls381 sppark_ntt_bls381 "$lg" 16
+    run cuzk   bls381 cuzk_ntt_bls381   "$lg" 16
+    run bellperson bls381 bellperson_ntt_bls381 "$lg" 16
+  fi
   run zera   bls381 zera_ntt_bls381   "$lg" 16
-  run sppark gl     sppark_ntt_gl     "$lg" 16
-  run zeknox gl     zeknox_ntt_gl     "$lg" 16
+  if [[ "$zera_only" == 0 ]]; then
+    run sppark gl     sppark_ntt_gl     "$lg" 16
+    run zeknox gl     zeknox_ntt_gl     "$lg" 16
+  fi
   run zera   gl     zera_ntt_gl       "$lg" 16
 done
 if grep -q MISMATCH "$RUNLOG"; then die "NTT correctness check failed. See $RUNLOG"; fi
 
+if [[ "$zera_only" == 1 ]]; then
+  log "wrote $RAW"
+  exit 0
+fi
 "$ZERA_PY" "$ZERA_ROOT/scripts/make_tables.py" ntt "$RAW" "$RESULTS/tab_ntt.csv"
 log "wrote $RESULTS/tab_ntt.csv"

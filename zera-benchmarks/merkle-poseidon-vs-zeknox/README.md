@@ -122,10 +122,11 @@ including the root. Profiling and sanitizer timings are excluded from
 the reported samples.
 
 Run `./run_all.sh tab_merkle` from the artifact root to collect both GPU
-columns together with the other Table VIII measurements. [Setup and run guide](../../REPRODUCE-ALL.md#run-the-workload-experiments)
+columns together with the other Table VIII measurements. Prepare the
+baselines with `scripts/setup_full.sh --no-inputs`. [Compiler setup](../../REPRODUCE-ALL.md#native-compiler-and-shockwave-table-xi)
 
-To run only this comparison, first prepare the compiler and baseline
-submodules as described in the reproduction guide. From this directory:
+To run only this comparison, prepare the compiler and baseline submodules
+using the same setup commands. From this directory:
 
 ```sh
 mkdir -p build results

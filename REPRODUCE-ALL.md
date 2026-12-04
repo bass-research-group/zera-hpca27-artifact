@@ -1,172 +1,222 @@
-# Zera workload reproduction
+# Zera artifact evaluation
 
-The artifact provides a pinned compiler build, bounded correctness tests, and
-scripts for timing the paper workloads. Use the same GPU, CPU, power limits,
-CUDA toolkit, and run protocol when comparing absolute timings with the paper.
+This workflow builds Zera, checks the installed compiler, and reproduces the
+Shockwave Table XI timing protocol on one NVIDIA GPU. The additional
+workload steps cover NTT, Merkle construction, MSM, and Plonky3. The
+Shockwave prover generates its BN254 R1CS instances at run time. The runner verifies every timed proof.
 
-## Requirements
+## Access and requirements
 
-- A Linux x86-64 host with an NVIDIA GPU, CUDA 12.9, and a compatible driver.
-  The mixed CPU/GPU programs require CUDA managed-memory advice and prefetch.
-  The tested WSL RTX 5080 environment failed those operations. The native
-  Linux RTX 5080 rehearsal passed the compiler and workload checks.
-- The paper reference workstation used an RTX 5080 with 16 GB, a 20-core
-  Intel Core Ultra 7 265F, and 64 GB RAM. Use an idle CPU and GPU for timing.
-- CMake, Ninja, a host C++20 toolchain, Python 3.10+, Git LFS, and Rust via
-  rustup. Install Rust 1.95 for the Plonky3 baseline.
-- Read access to the artifact and compiler repositories. The scripts fetch
-  compiler, runtime, and baseline dependencies from GitHub.
+Use the workload checkout identified in the evaluation submission. To obtain
+it from GitHub, use the repository read access provided for evaluation. The
+workload lockfile selects the compiler revision for the build.
+
+```bash
+git clone --branch main git@github.com:bass-research-group/zera-hpca27-artifact.git
+cd zera-hpca27-artifact
+git rev-parse HEAD
+```
+
+| Item | Requirement |
+| --- | --- |
+| Operating system | x86-64 native Linux. The reference workflow uses Ubuntu 24.04. |
+| GPU | One NVIDIA RTX 5080 with 16 GiB for the reference run. The NVIDIA driver must support CUDA managed-memory advice and prefetch. |
+| CPU and memory | Eight available CPU cores for the reference proof runs. The reference workstation used an Intel Core Ultra 7 265F and 64 GB RAM. |
+| Disk | Allow 30 GB of free space for source, build directories, sources fetched during the build, and outputs. |
+| Software | CUDA 12.9, Clang 18, CMake, Ninja, Git, Python 3.10 or later, and `taskset`. |
+| Network | GitHub SSH read access to the workload and compiler repositories. HTTPS access to GitHub and its release-asset hosts for pinned build dependencies. |
+| Timing environment | Run on an idle GPU and use a fixed CPU affinity. Record the GPU model, driver, and configured power limit. |
+
+A clean Linux build of the native compiler took about 18 minutes with 20
+parallel jobs in a previous rehearsal. Allow more time with fewer jobs. The
+first Shockwave command also builds the prover. After builds, allow about
+two minutes for the quick check and about three to seven minutes for the full
+sweep on the rehearsed RTX 5080 systems.
+
+[Compiler pin](third_party/versions.lock) ·
+[Reference hardware and software](reference-results/shockwave-rtx5080/README.md)
 
 ## Native compiler and Shockwave Table XI
 
-Run the commands from the artifact root on `main`. The compiler revision is
-pinned in [`third_party/versions.lock`](third_party/versions.lock). On Ubuntu
-24.04 with the CUDA toolkit and driver installed, the rehearsal used these
-system packages. In containers running as root, run `apt-get` directly.
+Run the commands from the workload repository root in Bash. On Ubuntu 24.04,
+after installing the NVIDIA driver and CUDA toolkit, install the host packages
+below. In a root container, run `apt-get` directly.
 
 ```bash
 sudo apt-get update
-sudo apt-get install clang-18 lld-19 libomp-18-dev g++ make cmake ninja-build git git-lfs \
-  python3 python3-venv pkg-config libgmp-dev libssl-dev zlib1g-dev libzstd-dev curl ca-certificates
+sudo apt-get install clang-18 lld-19 libomp-18-dev g++ make cmake ninja-build \
+  git python3 pkg-config libgmp-dev libssl-dev zlib1g-dev libzstd-dev curl \
+  ca-certificates util-linux
 ```
+
+Set `CUDA_HOME` to the CUDA 12.9 installation. Choose `JOBS` to fit the
+machine's CPU quota and memory. The build installs Clang and its runtimes
+under `deps/zera`.
 
 ```bash
 export CC=clang-18 CXX=clang++-18 CUDA_HOME=/usr/local/cuda-12.9
 export PATH="$CUDA_HOME/bin:$PATH"
-export JOBS=4
-export LLVM_USE_LINKER=lld-19
+export LLVM_USE_LINKER=lld-19 JOBS=4
+nvcc --version
+nvidia-smi --query-gpu=index,name,driver_version,memory.total,power.limit --format=csv
+taskset -pc "$$"
+
 scripts/fetch_compilers.sh
 scripts/build_compilers.sh
-scripts/smoke_compiler.sh --cpu
-scripts/smoke_compiler.sh
-./run_quick.sh tab_shockwave_gpus
-./run_all.sh tab_shockwave_gpus
+deps/zera/bin/clang++ --version
+deps/zera/bin/clang++ -print-resource-dir
 ```
 
-Omit `LLVM_USE_LINKER` to use the host compiler's default linker. Set `JOBS`
-according to the CPU quota and available RAM. A container can expose more CPUs
-through `nproc` than it can use concurrently. The default install is
-`deps/zera`. To reuse a build of the pinned compiler, set `ZERA_PREFIX` to its
-absolute prefix. The smoke suite still needs the compiler checkout for its
-fixtures. It fetches the pinned ICICLE headers for batched NTT. Table XI uses
-the C++ prover and needs neither ICICLE libraries nor plotting packages.
+Set `ZERA_PREFIX` to the absolute install path to use an existing build of
+the pinned compiler. Keep the pinned compiler checkout available for the
+smoke test fixtures.
 
-The full Table XI command checks a traced CUDA launch, warms up with three
-proofs at 2²⁰ constraints, and measures ten verified proofs per size at 2¹⁸
-through 2²¹. It reports the arithmetic mean of the `spartan_prove` timer in
-seconds. The quick command verifies one timed proof at 2¹⁸. Choose the GPU,
-CPU affinity and number of Cilk workers with `SHOCKWAVE_GPU`,
-`SHOCKWAVE_CPU_AFFINITY` and `SHOCKWAVE_WORKERS`. The defaults are GPU 0, CPUs
-0–7 and eight workers.
+### Check the installation
 
-Read `results/run/tab_shockwave_gpus.csv` and `results/run/comparison.txt`.
-Each invocation retains the individual samples, proof logs, and metadata
-under `tab_shockwave_gpus_runs/` in its results directory. Quick runs use
-`results/quick/`. The guide's thorough RTX 5080 run can be repeated with a
-single GPU. Each of the three other published columns needs its named device.
-[Paper Table XI](results/expected/tab_shockwave_gpus.csv) ·
-[RTX 5080 reference samples](reference-results/shockwave-rtx5080/README.md)
+```bash
+scripts/smoke_compiler.sh --cpu
+scripts/smoke_compiler.sh
+```
 
-## Check the other workloads
+The CPU check prints `Reducer smoke test passed`. The CUDA suite checks
+launch traces and includes a batched BN254 NTT check against a reference
+implementation. The NTT check downloads pinned headers. The smoke commands
+print their log directories under `deps/compiler-smoke/smoke/`.
+
+### Run one verified Shockwave proof
+
+The reference settings use GPU 0 and eight workers pinned to CPUs 0–7. If
+the affinity reported above differs, set `SHOCKWAVE_CPU_AFFINITY` to eight
+available core IDs. Set `SHOCKWAVE_GPU` to the selected GPU index or UUID.
+
+```bash
+set -o pipefail
+mkdir -p results
+quick_results=$(mktemp -d "$PWD/results/table-xi-quick.XXXXXX")
+RESULTS="$quick_results" ZERA_PY=python3 ZERA_QUICK=1 \
+  experiments/tab_shockwave_gpus.sh 2>&1 | tee "$quick_results/run.log"
+cat "$quick_results/tab_shockwave_gpus.csv"
+```
+
+Expect one row with `log2_constraints=18`, `runs=1`, and `mode=quick`. The
+runner checks a separate CUDA launch trace and verifies the timed proof.
+
+### Measure Table XI
+
+```bash
+set -o pipefail
+mkdir -p results
+table_results=$(mktemp -d "$PWD/results/table-xi.XXXXXX")
+RESULTS="$table_results" ZERA_PY=python3 ZERA_QUICK=0 \
+  experiments/tab_shockwave_gpus.sh 2>&1 | tee "$table_results/run.log"
+cat "$table_results/tab_shockwave_gpus.csv"
+```
+
+The full run checks a CUDA launch, warms up with three proofs at 2²⁰
+constraints, and starts ten fresh prover processes at each of 2¹⁸ through
+2²¹. The output is the arithmetic mean time in seconds inside
+`spartan_prove` for each size. The verifier runs separately for each
+proof. The runner checks that the runtime libraries resolve under the
+selected compiler prefix.
+
+### Expected results
+
+| Constraints | Paper RTX 5080 mean (s) | Reference rehearsal mean (s) |
+| ---: | ---: | ---: |
+| 2¹⁸ | 0.301 | 0.2739 |
+| 2¹⁹ | 0.406 | 0.3741 |
+| 2²⁰ | 0.576 | 0.5647 |
+| 2²¹ | 0.904 | 0.9112 |
+
+Expect four rows with `runs=10` and `mode=full`, with one mean for the
+selected GPU at each size. Absolute timings vary with the host CPU, GPU
+power limit, software versions, and Cilk worker placement. Use the paper
+column for your GPU model and compare the size trend. Repeat the sweep on each named GPU to collect all Table XI columns. The reference rehearsal records its compiler
+revision, hardware, and per-proof samples.
+
+The run folder under `tab_shockwave_gpus_runs/` contains `metadata.json`,
+`samples.csv`, `summary.json`, the launch trace, and all proof logs. For
+a repeat run, create a fresh results directory using the command above.
+
+[Published Table XI](results/expected/tab_shockwave_gpus.csv) ·
+[Reference measurements](reference-results/shockwave-rtx5080/README.md) ·
+[Compiler build and checks](https://github.com/bass-research-group/zera-compiler/blob/main/cilk-kitsune/ARTIFACT.md)
+
+## Additional workload evaluation
+
+Run these steps from the artifact root after installing the pinned compiler.
+Install Rust through rustup for the Plonky3 Rust executable. Setup downloads
+pinned baseline source and builds the host reference libraries. The bounded
+checks generate their inputs locally.
 
 ```bash
 rustup toolchain install 1.95
 scripts/setup_full.sh --no-inputs
-scripts/verify_workloads.sh
-scripts/verify_workloads.sh merkle
 ```
 
-The bounded gate checks Orion, Plonky3, NTT, Merkle, SumCheck, and both forms
-of MSM. It validates results against references and checks CUDA launches. Its
-logs are in `results/verify/`. It stops on the first failure. The MSM gate
-uses small deterministic inputs. The full table uses the larger inputs
-prepared below.
-
-## Run the workload experiments
+### Check workload correctness
 
 ```bash
-scripts/setup_full.sh
-python3 -m venv .venv
-.venv/bin/pip install pandas matplotlib numpy
-./run_quick.sh
-./run_all.sh
-./run_all.sh tab_ntt fig_memory
+mkdir -p results
+check_results=$(mktemp -d "$PWD/results/workload-checks.XXXXXX")
+RESULTS="$check_results" scripts/verify_workloads.sh ntt merkle msm plonky3
 ```
 
-`setup_full.sh` fetches the pinned baselines, builds ICICLE's open-source CPU
-backend and Zeknox, and prepares the MSM inputs. Baseline patches are applied
-to separate worktrees under `deps/third_party/`. Set `CPP_MSM_SRC` to copy
-twisted-Edwards vectors from a hydrated cpp-msm checkout. To use previously
-fetched vectors, set `CPP_MSM_INPUTS` to the directory printed by
-`scripts/fetch_msm_inputs.sh`.
+Expect `PASS ntt`, `PASS merkle`, `PASS msm`, and `PASS plonky3`.
+The logs in the results directory record the reference comparisons and
+kernel-launch checks.
 
-`run_all.sh` writes CSVs, per-experiment logs, a paper comparison, and LaTeX
-tables under `results/run/`. It renders figures when their inputs are
-available. It returns a failing status if a selected experiment or an
-applicable plot fails. `run_quick.sh` uses smaller sweeps or fewer trials
-where supported and writes under `results/quick/`. Shockwave's end-to-end
-figure retains its full-size warmups even in quick mode. `fig_memory` can
-build its own prover.
-
-The baseline CUDA builds use the requested `CUDA_ARCH` where supported. The
-default for Bellperson and the standalone Poseidon GPU comparison is
-`sm_120`. Set it for the installed GPU when running on a different
-architecture. The pinned compiler separately uses `CUDAABI_TARGET` for
-embedded PTX, defaulting to `sm_80`. Some third-party baselines have their
-own architecture constraints.
-
-Render the available figures from the published CSVs with
-`scripts/plot_all.sh results/expected figures/expected`. To render the GPU
-utilization figure from new measurements, run
-`./run_all.sh fig_ntt_ablation fig_hw_util`. This optional run requires Nsight
-Compute and GPU performance-counter access. The chart uses SM throughput as
-a percentage of peak and DRAM bandwidth in GB/s.
-
-## Measurement and validation scope
-
-| Result | Command | Protocol and validation |
-| --- | --- | --- |
-| Shockwave Table XI | `./run_all.sh tab_shockwave_gpus` | Mean of ten verified proofs per size. The RTX 5080 reference and a full Linux rental run are available. |
-| End-to-end Shockwave | `./run_all.sh fig_end2end_shockwave` | The direct per-row Ligero runner emits minimum and mean CSVs. The figure uses the minimum. This preset enables NTT deferred synchronization and defaults to six Cilk workers. A quick sweep ran on the Linux rental. |
-| End-to-end Orion | `./run_all.sh fig_end2end_orion` | The runner records one timing per size and variant. It checks GKR, Reed–Solomon, Merkle, FRI, and polynomial commitments. A quick sweep ran on the Linux rental. |
-| End-to-end Plonky3 | `./run_all.sh fig_end2end_plonky3` | Median of three trace-generation plus proving measurements. A quick sweep ran on the Linux rental. |
-| Hyrax SumCheck | `./run_all.sh fig_sumcheck` | Minimum of the `spark_hyrax` phase from the Shockwave runs. The rental quick sweep includes serial values at 2¹⁶ and 2¹⁸. |
-| NTT and NTT ablation | `./run_all.sh tab_ntt fig_ntt_ablation` | Full Table VII and a quick ablation ran on the Linux rental. The ablation uses BN254 with batch 20. |
-| Merkle | `./run_all.sh tab_merkle` | The GPU Poseidon columns use eight 64-bit words per leaf. The original benchmark recorded a median of 60 trials per cell. The earlier rental used a four-word GPU driver. Its measured GPU Poseidon values describe that earlier protocol. |
-| MSM and lowering ablation | `./run_all.sh tab_msm tab_sumcheck_lowering` | Full tables ran on the Linux rental. Table IX timings include the published CPU twisted-Edwards columns. The correctness gate also covers its GPU implementation. |
-| GPU utilization and memory optimizations | `./run_all.sh fig_hw_util fig_memory` | The utilization figure uses hardware counters. The memory figure uses the mean `spartan_prove` timer and the end-to-end Shockwave preset. These figures were outside the Linux rental timing sweep. |
-
-The paper values in `results/expected/` are the published comparison data.
-The figure commands describe the measurements produced by this checkout.
-The published Shockwave GPU series in Figure 4(a) used a batched-NTT
-projection. The artifact measures the direct per-row prover.
-In particular, the direct Shockwave figure and the Table XI sweep use
-different presets and summary statistics. Table XI disables NTT deferred
-synchronization and defaults to eight workers.
-
-The ICICLE CPU SumCheck series is recorded. The GPU baselines require the
-separately distributed CUDA backend. The Linux rental could not use that
-backend, so the scripts used the recorded paper values. Generated CSVs label
-the source of each fallback value, and the plots and comparisons distinguish
-recorded values from live measurements. Developer-effort hours and the
-paper's codebase characterizations are reporting artifacts. The optional
-`./run_all.sh tab_loc` command provides a rough source inventory.
-
-## Compiler modes and knobs
-
-| Mode | Use |
+| Workload | Validated output |
 | --- | --- |
-| `clang++ -fzera` | Mixed CPU/GPU Shockwave, Orion, Plonky3, Merkle, SumCheck, and twisted-Edwards MSM correctness checks. Include `<zera.h>` for the paper loop and reducer spellings. |
-| `clang++ -fopencilk` | CPU Cilk implementations and the C++ side of the handwritten Shockwave CUDA control. |
-| `clang++ -ftapir=cuda` | Short-Weierstrass MSM and NTT. The NTT uses GPU-targeted `forall` for nested lowering and `tile_alloc` for shared memory. The `scripts/zera-cuda-cxx` helper selects the installed runtime and the build toolkit. |
+| NTT | BN254, BLS12-381, and Goldilocks transforms against a CPU reference |
+| Merkle | BLAKE3 and Poseidon roots against CPU references |
+| MSM | Short-Weierstrass and twisted-Edwards results against reference points |
+| Plonky3 | Verified BabyBear Keccak AIR proofs and a GPU low-degree extension reference check |
 
-| Setting | Effect |
-| --- | --- |
-| `ZERA_GPU_WORKERS`, `ZERA_GPU_CPUS` | End-to-end and memory-figure GPU placement. Defaults are six workers on CPUs 0–5. |
-| `SHOCKWAVE_VARIANTS` | Run a subset of the end-to-end Shockwave variants. |
-| `ORION_SIZES` | Override the Orion size list. |
-| `MSM_INPUTS`, `CPP_MSM_INPUTS` | Weierstrass input directory and twisted-Edwards test-data directory. |
-| `SKIP_BUILD=1` | Reuse existing experiment binaries. |
+### Measure Zera NTT timings for Table VII
 
-The archived launchers under `zera-benchmarks/` use `env.legacy.sh`. The
-compiler checkout documents the separate historical OpenCilk reference.
+The correctness step builds the native NTT binaries under
+`build/tab_ntt_native/`. Time those binaries at the four Table VII sizes.
+The results are milliseconds per batched call.
+
+```bash
+set -o pipefail
+mkdir -p results
+ntt_results=$(mktemp -d "$PWD/results/ntt-zera.XXXXXX")
+RESULTS="$ntt_results" ZERA_PY=python3 ZERA_QUICK=0 SKIP_BUILD=1 \
+  experiments/tab_ntt.sh --zera-only 2>&1 | tee "$ntt_results/run.log"
+cat "$ntt_results/tab_ntt_raw.csv"
+```
+
+Expect 16 rows for sizes 2¹⁸ through 2²¹. Each size has BN254 with batches
+1 and 16, BLS12-381 with batch 16, and Goldilocks with batch 16. Each row
+reports the mean of 20 calls. For example, at 2¹⁸ the published Zera
+means are 0.11, 1.36, 1.82, and 0.31 ms, respectively. The Linux RTX 5080
+rehearsal measured 0.117, 1.423, 2.034, and 0.303 ms for those cases.
+[Table VII reference values](results/expected/tab_ntt.csv)
+
+### Time verified Plonky3 proofs
+
+The benchmark measures trace generation plus proof generation for the
+BabyBear Keccak AIR with SHA-256 commitments. It verifies each timed proof
+after collecting the time. The quick configuration uses 512 and 2,048
+Keccak-f permutations. The parallel configurations use 20 workers. Run on
+an idle host with 20 available CPU cores for comparison with the reference
+configuration. The output includes three individual samples and their
+median for each C++ and Rust configuration.
+
+```bash
+set -o pipefail
+mkdir -p results
+plonky_results=$(mktemp -d "$PWD/results/plonky3.XXXXXX")
+RESULTS="$plonky_results" ZERA_PY=python3 ZERA_QUICK=1 \
+  experiments/fig_end2end_plonky3.sh 2>&1 | tee "$plonky_results/run.log"
+cat "$plonky_results/fig_end2end_plonky3.csv"
+```
+
+Expect ten rows across the two sizes and five configurations. The proof
+and timing log is `fig_end2end_plonky3.log` in the same directory.
+For the full sweep from 512 through 16,384 permutations, create a fresh
+results directory and set `ZERA_QUICK=0`. The GPU executes the CUDA
+trace, transform, and commitment paths.
+[Reference protocol and timings](results/expected/fig_end2end_plonky3.md)
