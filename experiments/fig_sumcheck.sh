@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Fig. "hyrax-perf": batched cubic sumcheck (Hyrax step of SPARK in Shockwave),
-# 2^16..2^21, seconds. The published series are the `spark_hyrax` phase timer
-# of full Shockwave proofs (min over runs), e.g. hand-written CUDA at 2^16:
-# figure 0.017306 s vs April run 0.017260 s; Zera CPU identical to the April
-# opencilk run. They are therefore taken from experiments/fig_end2end_shockwave.sh,
-# which records spark_hyrax for every proof ($RESULTS/fig_end2end_shockwave_spark_hyrax.csv).
-#   spartan-zera-serial / -zera-cpu / -zera-gpu / -cuda : Shockwave variants
-#   spartan-icicle-cpu / -icicle-gpu : ICICLE (licence no longer supported -> recorded)
+# Use the minimum of Shockwave's spark_hyrax phase timer across runs for
+# each variant. Use the recorded ICICLE CPU series and fall back to the
+# recorded GPU series if the ICICLE CUDA backend is unavailable.
 # Output: $RESULTS/fig_sumcheck.csv
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
@@ -17,7 +13,7 @@ if [ ! -f "$SW" ]; then
   "$ZERA_ROOT/experiments/fig_end2end_shockwave.sh"
 fi
 
-# ICICLE sumcheck (GPU): try it, fall back to the recorded values on licence failure
+# Measure ICICLE GPU when the backend is available.
 SRC="$ZERA_ROOT/src/kernels/sumcheck"; B=$(build_dir fig_sumcheck)
 D="$RESULTS/fig_sumcheck_parts"; rm -rf "$D"; mkdir -p "$D"   # no stale parts from earlier runs
 [ -n "${SKIP_BUILD:-}" ] || icicle_build "$B/icicle_sumcheck" "$SRC/icicle_sumcheck.cpp" bls12_381

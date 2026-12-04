@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Batched NTT ablation plot using the end-to-end figure style."""
 
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
 
-HERE = Path(__file__).resolve().parent
-import sys
 CSV = Path(sys.argv[1])
 OUT = Path(sys.argv[2])  # output stem, no extension
 
@@ -40,19 +39,20 @@ SERIES = [
 MARKER_SIZE = 7
 
 
-def make(legend, stem: str):
+def make(legend):
     fig, ax = plt.subplots(figsize=(6, 3.6))
     for col, label, color, marker, mfc, ls in legend:
-        ax.plot(
-            df["log_n"],
-            df[col],
-            label=label,
-            color=color,
-            marker=marker,
-            markersize=MARKER_SIZE,
-            markerfacecolor=mfc,
-            linestyle=ls,
-        )
+        source = f"{col}_source"
+        series = [(label, df[col], ls)]
+        if source in df:
+            series = [
+                (label, df[col].where(df[source] == "measured"), "-"),
+                (f"{label} (recorded)", df[col].where(df[source] == "recorded"), "--"),
+            ]
+        for name, values, style in series:
+            if values.notna().any():
+                ax.plot(df["log_n"], values, label=name, color=color, marker=marker,
+                        markersize=MARKER_SIZE, markerfacecolor=mfc, linestyle=style)
     ax.set_yscale("log")
     ax.legend(loc="upper left", framealpha=0.95, ncols=2)
     ax.set_xticks(df["log_n"], [f"$2^{{{int(n)}}}$" for n in df["log_n"]])
@@ -68,4 +68,4 @@ def make(legend, stem: str):
     plt.close(fig)
 
 
-make(SERIES, "batched_ntt_ablation_b20")
+make(SERIES)

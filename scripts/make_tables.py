@@ -9,8 +9,7 @@ with the published values.
   make_tables.py compare  [results_dir]      # prints run-vs-expected ratios
   make_tables.py latex    [results_dir] [out_dir]   # paper-layout .tex tables
 
-Columns that cannot be re-run (ICICLE, bellperson, ...) are copied from
-results/expected/ and suffixed with "*" in the comparison report.
+Recorded baseline values are labeled per cell and starred in comparisons.
 """
 import csv, math, sys
 from pathlib import Path
@@ -18,9 +17,8 @@ from statistics import geometric_mean
 
 ROOT = Path(__file__).resolve().parents[1]
 EXP = ROOT / "results" / "expected"
-RECORDED_ONLY = {"bn254_b1_icicle", "bn254_b16_icicle", 
-                 "blake3_gpu_icicle",
-                 "spartan-icicle-cpu", "spartan-icicle-gpu"}
+ICICLE_COLUMNS = {"bn254_b1_icicle", "bn254_b16_icicle", "blake3_gpu_icicle",
+                  "spartan-icicle-cpu", "spartan-icicle-gpu"}
 SHOCKWAVE_GPUS = [
     ("RTX 3080 (Mobile)", "rtx3080_mobile_s"),
     ("A2000 Ada", "a2000_ada_s"),
@@ -55,21 +53,22 @@ def pivot(raw, expected_name, key_fn, out):
     header = list(exp[0].keys())
     table = {r[header[0]]: dict(r) for r in exp}
     filled = {k: {c: "NA" for c in header[1:]} for k in table}
-    for k in table:
-        for c in header[1:]:
-            if c in RECORDED_ONLY:
-                filled[k][c] = table[k][c]
+    sources = [f"{c}_source" for c in header[1:] if c in ICICLE_COLUMNS]
     for r in read(raw):
         lg, col = key_fn(r)
         val = r.get("ms") or r.get("ms_per_call") or "NA"
         if lg in filled and col in filled[lg]:
-            try:
-                float(val)
-            except ValueError:
-                if col in RECORDED_ONLY:   # e.g. ICICLE licence failure: keep recorded value
+            if col in ICICLE_COLUMNS:
+                if val == "LICENSE":
+                    filled[lg][col] = table[lg][col]
+                    filled[lg][f"{col}_source"] = "recorded"
                     continue
+                filled[lg][f"{col}_source"] = "measured"
             filled[lg][col] = _fmt(val)
-    write(out, header, [[k] + [filled[k][c] for c in header[1:]] for k in sorted(filled, key=int)])
+    write(out, header + sources, [
+        [k] + [filled[k].get(c, "") for c in header[1:] + sources]
+        for k in sorted(filled, key=int)
+    ])
 
 
 def _fmt(v):
@@ -98,18 +97,21 @@ def msm(raw, out):
 def sumcheck(parts, out):
     exp = read(EXP / "fig_sumcheck.csv")
     header = list(exp[0].keys())
-    vals = {r["n"]: {c: (r[c] if c in RECORDED_ONLY else "NA") for c in header[1:]} for r in exp}
+    sources = [f"{c}_source" for c in header[1:] if c in ICICLE_COLUMNS]
+    vals = {r["n"]: {
+        **{c: (r[c] if c in ICICLE_COLUMNS else "NA") for c in header[1:]},
+        **{source: "recorded" for source in sources},
+    } for r in exp}
     for p in Path(parts).glob("*.csv"):
         for r in read(p):
             for c, v in r.items():
                 if c != "n" and r["n"] in vals and c in vals[r["n"]]:
                     vals[r["n"]][c] = v
-    write(out, header, [[n] + [vals[n][c] for c in header[1:]] for n in sorted(vals, key=int)])
-
-
-# paper column -> column name produced by the experiment script
-ALIASES = {
-}
+                    if c in ICICLE_COLUMNS:
+                        vals[r["n"]][f"{c}_source"] = "measured"
+    write(out, header + sources, [
+        [n] + [vals[n][c] for c in header[1:] + sources] for n in sorted(vals, key=int)
+    ])
 
 
 def _long_to_wide(rows):
@@ -182,10 +184,9 @@ def compare(results_dir):
             continue
         if "implementation" in er[0]:
             er, rr = _long_to_wide(er), _long_to_wide(rr)
-        alias = ALIASES.get(e.stem, {})
         key = list(er[0].keys())[0]
         rmap = {x[key]: x for x in rr}
-        print(f"\n## {e.stem}  (run / paper; * = recorded value, not re-run)")
+        print(f"\n## {e.stem}  (run / paper, * = recorded value)")
         cols = list(dict.fromkeys(c for x in er for c in x if c != key))  # first-seen order
         print("  " + key.ljust(8) + "".join(c[:18].rjust(20) for c in cols))
         for x in er:
@@ -193,17 +194,18 @@ def compare(results_dir):
             cells = []
             for c in cols:
                 try:
-                    ratio = float(y.get(alias.get(c, c), "nan")) / float(x.get(c, "nan"))
+                    ratio = float(y.get(c, "nan")) / float(x.get(c, "nan"))
                     cell = "—" if math.isnan(ratio) else f"{ratio:.2f}x"
                 except (ValueError, ZeroDivisionError):
                     cell = y.get(c, "—")
-                cells.append((cell + ("*" if c in RECORDED_ONLY else "")).rjust(20))
+                recorded = y.get(f"{c}_source") == "recorded"
+                cells.append((cell + ("*" if recorded else "")).rjust(20))
             print("  " + x[key].ljust(8) + "".join(cells))
 
 
 # --------------------------------------------------------------------------
 # LaTeX tables in the paper's layout, filled from a results directory.
-# Values not re-run (RECORDED_ONLY) are taken from results/expected and starred.
+# Recorded baseline values carry an asterisk.
 TABLES = {
     "tab_ntt": ("NTT GPU time (ms).", [
         ("BN254 (batch 1)", [("sppark", "bn254_b1_sppark"), ("ICICLE", "bn254_b1_icicle"), ("Zera", "bn254_b1_zera")]),
@@ -224,7 +226,6 @@ TABLES = {
                                 ("sppark", "bls381_gpu_sppark"), ("Zera", "bls381_gpu_zera")]),
         ("BLS12-377 (WS) CPU", [("sppark", "bls377_cpu_sppark"), ("Zera", "bls377_cpu_zera")]),
         ("BLS12-377 (TE) CPU", [("Yrrid", "bls377te_cpu_yrrid"), ("Zera", "bls377te_cpu_zera")]),
-        ("BLS12-377 (TE) GPU", [("Zera", "bls377te_gpu_zera")]),
     ]),
     "tab_sumcheck_lowering": ("Ablation for pattern-aware lowering on SumCheck (ms).", [
         ("", [("Naive atomics", "naive_atomics_ms"), ("Hierarchical reducer", "hierarchical_ms"),
@@ -287,6 +288,7 @@ def latex(results_dir, out_dir):
         size_label = "Input size" if shockwave else "Size"
         lines.append(" & ".join([size_label] + [lab for _, cols in groups for lab, _ in cols]) + " \\\\")
         lines.append("\\midrule")
+        has_recorded = False
         for r in rows:
             speedup = shockwave and r[key] == "speedup"
             if speedup:
@@ -297,11 +299,13 @@ def latex(results_dir, out_dir):
                     if shockwave:
                         cells.append(_shockwave_cell(r.get(col), speedup))
                     else:
-                        cells.append(_cell(r.get(col), col in RECORDED_ONLY))
+                        recorded = r.get(f"{col}_source") == "recorded"
+                        has_recorded |= recorded
+                        cells.append(_cell(r.get(col), recorded))
             lines.append(" & ".join(cells) + " \\\\")
         lines += ["\\bottomrule", "\\end{tabular}"]
-        if not shockwave:
-            lines.append("\\\\[2pt]{\\scriptsize $^*$ recorded value, not re-run (see REPRODUCE-ALL.md)}")
+        if has_recorded:
+            lines.append("\\\\[2pt]{\\scriptsize $^*$ recorded paper value (see REPRODUCE-ALL.md)}")
         lines.append("\\end{table}")
         (out_dir / f"{name}.tex").write_text("\n".join(lines) + "\n")
         print(f"wrote {out_dir / (name + '.tex')}")

@@ -22,8 +22,18 @@ pick() { if [ "$ZERA_QUICK" = 1 ]; then echo "$1"; else echo "$2"; fi; }
 # Build directory for an experiment (outside the source tree).
 build_dir() { local d="$ZERA_ROOT/build/$1"; mkdir -p "$d"; echo "$d"; }
 
-# Copy a value column from the paper's recorded results for baselines that can
-# no longer be re-run (ICICLE: license server unavailable).
+build_shockwave() {
+  local build=$1
+  shift
+  local source="$ZERA_ROOT/src/shockwave"
+  log "configure and build $build/cu-zksnark"
+  (cd "$source" && cmake "$@" -B "$build" -DCMAKE_CXX_COMPILER="$ZERA_PREFIX/bin/clang++") \
+    >"$build/configure.log" 2>&1 || die "Shockwave configure failed: $build/configure.log"
+  cmake --build "$build" --target cu-zksnark --parallel "${JOBS:-4}" \
+    >"$build/build.log" 2>&1 || die "Shockwave build failed: $build/build.log"
+}
+
+# Read a baseline value from the paper data when a live run is unavailable.
 # expected_col <csv> <key_col_value> <col_name>
 expected_col() {
   "$ZERA_PY" - "$@" <<'PY'
@@ -38,12 +48,8 @@ PY
 }
 
 # --- ICICLE ------------------------------------------------------------------
-# ICICLE's CUDA backend needs a licence from Ingonyama's licence server
-# (5053@license.icicle.ingonyama.com), which is no longer reachable/supported.
-# Without it ICICLE prints a licence error and SILENTLY FALLS BACK TO THE CPU,
-# so its timings would be wrong. Every ICICLE run goes through icicle_try,
-# which detects the licence failure; experiments then use the paper's
-# recorded value (marked * in the comparison and LaTeX tables).
+# ICICLE can fall back to CPU after reporting a CUDA backend or licence error.
+# On those diagnostics, experiments use and label the paper's recorded value.
 ICICLE_UNAVAILABLE_RE='LICENSE_CHECK_ERROR|License checkout failed|Failed to checkout license|License health check failed|CUDA license/device unavailable|CUDA not available|Failed to load backend from any known directory'
 
 icicle_build() {

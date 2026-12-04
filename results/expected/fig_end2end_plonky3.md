@@ -25,7 +25,7 @@ sample and its range.
 GPU was the fastest configuration throughout the retained 2^9 through 2^14
 range. It was 1.94x to 3.28x faster than the fastest CPU result at each size.
 
-Raw results: [keccak_trace_prove_2026-07-30.csv](keccak_trace_prove_2026-07-30.csv)
+Raw results: [keccak_trace_prove_2026-07-30.csv](../../src/plonky3/benches/keccak_trace_prove_2026-07-30.csv)
 
 ## Commands
 
@@ -86,6 +86,3 @@ RUST_LOG=error RAYON_NUM_THREADS=20 \
 - GPU compiler: Kitsune Clang 19.1.2 (`a48ec5d`), CUDA 12.9, `sm_80` PTX
 - Rust compiler: `rustc 1.95.0 (59807616e 2026-04-14)`
 - Release flags: C++ `-O3 -DNDEBUG -march=native`; Rust release plus `-C target-cpu=native`
-
-The Rust checkout contained unrelated pre-existing working-tree changes; they
-were not modified or included in this benchmark setup.

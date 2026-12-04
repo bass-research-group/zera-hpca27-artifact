@@ -7,10 +7,23 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 source ./env.sh
 R="${1:-results/run}"; F="${2:-figures}"; mkdir -p "$F"
-py() { "$ZERA_PY" "$@" 2>&1 | grep -v findfont; }
-[ -f "$R/batched_ntt_ablation_b20.csv" ]       && py plots/fig_ntt_ablation.py "$R/batched_ntt_ablation_b20.csv" "$F/fig_ntt_ablation"
-[ -f "$R/ablation_smutil_membw_2p16_b20.csv" ] && py plots/fig_hw_util.py "$R/ablation_smutil_membw_2p16_b20.csv" "$F/fig_hw_util"
-[ -f "$R/fig_sumcheck.csv" ]                    && py plots/fig_sumcheck.py "$R/fig_sumcheck.csv" "$F/fig_sumcheck"
-[ -f "$R/fig_memory.csv" ]                      && py plots/fig_memory.py "$R/fig_memory.csv" "$F/fig_memory"
-py plots/fig_end2end.py "$R/fig_end2end_shockwave.csv" "$R/fig_end2end_orion.csv" "$R/fig_end2end_plonky3.csv" "$F/fig_end2end"
-true
+status=0
+plot() {
+  local figure=$1 input
+  local -a inputs=()
+  shift
+  for input in "$@"; do
+    [[ -f "$R/$input" ]] || return 0
+    inputs+=("$R/$input")
+  done
+  if ! "$ZERA_PY" "plots/$figure.py" "${inputs[@]}" "$F/$figure" 2>&1 | sed '/findfont/d'; then
+    printf 'Plot failed: %s\n' "$figure" >&2
+    status=1
+  fi
+}
+plot fig_ntt_ablation batched_ntt_ablation_b20.csv
+plot fig_hw_util ablation_smutil_membw_2p16_b20.csv
+plot fig_sumcheck fig_sumcheck.csv
+plot fig_memory fig_memory.csv
+plot fig_end2end fig_end2end_shockwave.csv fig_end2end_orion.csv fig_end2end_plonky3.csv
+exit "$status"

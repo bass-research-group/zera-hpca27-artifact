@@ -130,10 +130,10 @@ if [ "$inputs" = 1 ]; then
       "$conv" "$MSM_INPUTS/msm_n${k}_unique.bin" "$MSM_INPUTS/msm_n${k}_unique"
     done
   fi
-  if [[ -n ${CPP_MSM_SRC:-} || $CPP_MSM_INPUTS == "$root/inputs/cpp-msm" ||
-        ! -d "$CPP_MSM_INPUTS/test-data/points" ]]; then
+  if [[ -n ${CPP_MSM_SRC:-} || $CPP_MSM_INPUTS == "$root/inputs/cpp-msm/test-data" ||
+        ! -d "$CPP_MSM_INPUTS/points" ]]; then
     log "cpp-msm inputs -> $CPP_MSM_INPUTS"
-    scripts/fetch_msm_inputs.sh --dest "$CPP_MSM_INPUTS/test-data" ${CPP_MSM_SRC:+"$CPP_MSM_SRC"}
+    scripts/fetch_msm_inputs.sh --dest "$CPP_MSM_INPUTS" ${CPP_MSM_SRC:+"$CPP_MSM_SRC"}
   fi
 fi
 log "done. Zera compilers are not built here: see REPRODUCE-ALL.md (Toolchain)."

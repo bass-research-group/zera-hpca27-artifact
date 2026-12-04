@@ -1,10 +1,5 @@
-// Zera GPU Orion (GKR + RS + Merkle + VPO + FRI): the version that produced the
-// paper's "Zera GPU" Orion line (run 2026-03-31, sizes 2^16..2^21).
-// Recovered from Cursor local history (zera_gkr.cpp snapshot 2026-03-31 21:33,
-// kept verbatim in zera_gkr_gpu_2026-03-31.orig.cpp); zera_gkr.cpp was rewritten on
-// 2026-04-07 to a different Orion variant (expander + code switching).
-// The original used ICICLE for device selection. The native Zera runtime
-// selects the CUDA device and launches Orion's GPU loops.
+// Native Zera port of the Orion GPU driver used for the end-to-end figure.
+// The native runtime selects the CUDA device and launches the GPU loops.
 #define NDEBUG
 #include <cstdint>
 #include <cstdio>

@@ -27,7 +27,7 @@ Plonky3       baseline https://github.com/Plonky3/Plonky3.git                c83
 shockwave-rs  baseline git@github.com:bass-research-group/zera-hpca27-artifact.git 849a53f79819412a6de9af593eeef204f68f7f9d
 
 # Native Zera driver and runtimes used for the Zera workloads and compiler smoke suite.
-kitsune-native compiler git@github.com:bass-research-group/zera-compiler.git c00e7ed63fc1bdcd0298aef56fc60dfd9d1fe2b9
+kitsune-native compiler git@github.com:bass-research-group/zera-compiler.git ae61926725126c1b3c115e6a2e4ec50deccd698f
 # Historical toolchains for explicit legacy builds.
 kitsune-cma   compiler git@github.com:bass-research-group/zera-compiler.git 049800bad40e785ef5f85cd9aea6a940caf122d6
 kitsune-ntt   compiler git@github.com:bass-research-group/zera-compiler.git 85ae825fa6698c6f479620a64e951edcdb4d22aa

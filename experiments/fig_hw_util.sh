@@ -129,8 +129,7 @@ done
 echo >&2
 echo ">>> $OUT" >&2
 cat "$OUT"
-# ICICLE: profiled only if its licence works (it does not any more; the paper's
-# row was NA as well).
+# ICICLE profiling requires its separately distributed CUDA backend.
 if icicle_try ./abl_icicle "$LOG_N" "$BATCH" 1 >/dev/null; then
   raw="$RAWDIR/ICICLE.csv"
   "$NCU" --target-processes all --metrics "$METRICS" --csv --kernel-name-base demangled \

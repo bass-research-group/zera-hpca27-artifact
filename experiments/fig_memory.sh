@@ -7,13 +7,17 @@
 #   no-malloc : KITCUDA_BIG_BLOCK_THRESHOLD=0        (small-allocation pooling off)
 #   no-memops : KITCUDA_MEMOPS_THRESHOLD=2^40        (mem{cpy,set} offload off)
 #   neither   : both off
-# Uses the Zera-GPU Shockwave binary from experiments/fig_end2end_shockwave.sh.
+# Shares the Zera-GPU Shockwave build with experiments/fig_end2end_shockwave.sh.
 # Output: $RESULTS/fig_memory.csv (mean, as the paper), *_raw.csv
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
 
 BK=$(build_dir shockwave_native_fig4)
-[ -x "$BK/cu-zksnark" ] || die "no Zera-GPU Shockwave build: run experiments/fig_end2end_shockwave.sh first"
+if [[ -z ${SKIP_BUILD:-} ]]; then
+  export PATH="$CUDA_HOME/bin:$PATH"
+  build_shockwave "$BK" --preset artifact-zera -DBUILD_WITH_NTT_DEFERRED_SYNC=ON
+fi
+[[ -x "$BK/cu-zksnark" ]] || die "missing Shockwave binary in $BK. Rerun without SKIP_BUILD."
 gpu_check
 NS=$(pick "16 18" "16 17 18 19 20 21")
 N_RUNS=$(pick 2 10)

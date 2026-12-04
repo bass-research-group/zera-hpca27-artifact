@@ -4,16 +4,15 @@
 \footnotesize
 \caption{\small MSM performance (ms).}
 \label{tab:artifact-tab_msm}
-\begin{tabular}{@{}crrrrrrrrrrr@{}}
+\begin{tabular}{@{}crrrrrrrrrrrr@{}}
 \toprule
- & \multicolumn{4}{c}{BLS12-377 (WS) GPU} & \multicolumn{4}{c}{BLS12-381 (WS) GPU} & \multicolumn{2}{c}{BLS12-377 (TE) CPU} & \multicolumn{1}{c}{BLS12-377 (TE) GPU} \\
-\cmidrule(lr){2-5} \cmidrule(lr){6-9} \cmidrule(lr){10-11} \cmidrule(lr){12-12}
-Size & Yrrid & cuZK & sppark & Zera & cuZK & bellperson & sppark & Zera & Yrrid & Zera & Zera \\
+ & \multicolumn{4}{c}{BLS12-377 (WS) GPU} & \multicolumn{4}{c}{BLS12-381 (WS) GPU} & \multicolumn{2}{c}{BLS12-377 (WS) CPU} & \multicolumn{2}{c}{BLS12-377 (TE) CPU} \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-9} \cmidrule(lr){10-11} \cmidrule(lr){12-13}
+Size & Yrrid & cuZK & sppark & Zera & cuZK & bellperson & sppark & Zera & sppark & Zera & Yrrid & Zera \\
 \midrule
-$2^{18}$ & 25.60 & 31.10 & 54.70 & 57.10 & $\times$ & 22.90$^*$ & 42.60 & 56.70 & 123.2 & 105.5 & -- \\
-$2^{19}$ & 25.10 & 25.50 & 96.60 & 64.60 & $\times$ & 36.60$^*$ & 81.00 & 63.80 & 251.8 & 214.7 & -- \\
-$2^{20}$ & 26.40 & 20.90 & 177.2 & 79.80 & $\times$ & 61.60$^*$ & 159.2 & 76.90 & 505.2 & 438.6 & -- \\
+$2^{18}$ & 25.60 & 31.10 & 54.70 & 57.10 & $\times$ & 22.90 & 42.60 & 56.70 & 170.1 & 240.3 & 123.2 & 105.5 \\
+$2^{19}$ & 25.10 & 25.50 & 96.60 & 64.60 & $\times$ & 36.60 & 81.00 & 63.80 & 358.1 & 455.5 & 251.8 & 214.7 \\
+$2^{20}$ & 26.40 & 20.90 & 177.2 & 79.80 & $\times$ & 61.60 & 159.2 & 76.90 & 723.5 & 874.4 & 505.2 & 438.6 \\
 \bottomrule
 \end{tabular}
-\\[2pt]{\scriptsize $^*$ recorded value, not re-run (see README)}
 \end{table}

@@ -3,14 +3,13 @@
 # (batch = 20, BN254), sizes 2^14 .. 2^21.
 #   cpu        : serial host arithmetic
 #   radix2_ss  : 1 kernel per radix-2 stage, single stream
-#   radix2     : + concurrent streams across the batch          (TLP)
-#   radix64    : + shared-memory radix-64 super-stages          (CHP, shallow)
-#   twolevel   : + 2-level fused structure (MTILE=10)           (CHP)
+#   radix2     : + concurrent streams across the batch          (CHP)
+#   radix64    : + shared-memory radix-64 super-stages          (shallow TLP)
+#   twolevel   : + 2-level fused structure (MTILE=10)           (TLP)
 #   vecmem     : + 128-bit vectorized memory access             (VMA)
 #   vec_cumath : + CUDA-math raw Montgomery multiply
 #   cuda       : hand-written nvcc reference, same algorithm
-#   icicle     : ICICLE; its licence is no longer supported, so on the licence
-#                error the paper's recorded value is used (see icicle_license.txt)
+#   icicle     : ICICLE, with recorded values when its CUDA backend is unavailable
 # Output: $RESULTS/batched_ntt_ablation_b20.csv
 # Set NTT_BUILD_ONLY=1 to prepare the binaries for Nsight Compute.
 set -euo pipefail
@@ -82,7 +81,7 @@ ms() {
   echo "$timing"
 }
 
-echo "log_n,cpu_ms,radix2_ss_ms,radix2_ms,radix64_ms,twolevel_ms,vecmem_ms,vec_cumath_ms,cuda_ms,icicle_ms" > "$OUT"
+echo "log_n,cpu_ms,radix2_ss_ms,radix2_ms,radix64_ms,twolevel_ms,vecmem_ms,vec_cumath_ms,cuda_ms,icicle_ms,icicle_ms_source" > "$OUT"
 for lg in $LOGS; do
   log "log_n=$lg"
   row="$lg"
@@ -92,13 +91,15 @@ for lg in $LOGS; do
     row+=",$timing"
   done
   if ic=$(icicle_try ./abl_icicle "$lg" "$BATCH" "$TRIALS"); then
+    source=measured
     timing=$(awk -F, 'tolower($1)=="icicle"{print $4; exit}' <<<"$ic")
     [[ "$timing" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "Missing ICICLE NTT ablation timing at size 2^$lg"
   else
     [[ $? == 3 ]] || die "ICICLE NTT ablation failed at size 2^$lg. See $RESULTS/icicle_runs.log"
+    source=recorded
     timing=$(expected_col "$EXPECTED" "$lg" icicle_ms)
   fi
-  row+=",$timing"
+  row+=",$timing,$source"
   echo "$row" | tee -a "$OUT"
 done
 

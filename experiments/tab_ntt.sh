@@ -21,7 +21,8 @@ verify_only=${ZERA_VERIFY_ONLY:-0}
 bellperson_bin() {  # bellperson_bin <ntt|msm> <dest> : ec-gpu-gen CUDA harness (recovered, 2026-10-11)
   local which=$1 dest=$2
   ( export PATH="$HOME/.cargo/bin:$CUDA_HOME/bin:$PATH" CARGO_TARGET_DIR="$(build_dir bellperson)/target-$which"
-    export BELLMAN_CUDA_NVCC_ARGS="--fatbin --gpu-architecture=sm_120 --generate-code=arch=compute_120,code=sm_120"
+    arch="${CUDA_ARCH:-sm_120}"
+    export EC_GPU_CUDA_NVCC_ARGS="--fatbin --gpu-architecture=$arch --generate-code=arch=compute_${arch#sm_},code=$arch"
     cd "$ZERA_ROOT/src/kernels/bellperson/$which" && cargo build --release -q ) \
     && cp "$(build_dir bellperson)/target-$which/release/bellperson_$which" "$dest"
 }

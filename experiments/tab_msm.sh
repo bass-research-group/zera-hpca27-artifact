@@ -36,7 +36,8 @@ zera_msm() {  # zera_msm <out> <src> <icicle build dir> <curve>
 bellperson_bin() {  # bellperson_bin <ntt|msm> <dest> : ec-gpu-gen CUDA harness (recovered, 2026-10-11)
   local which=$1 dest=$2
   ( export PATH="$HOME/.cargo/bin:$CUDA_HOME/bin:$PATH" CARGO_TARGET_DIR="$(build_dir bellperson)/target-$which"
-    export BELLMAN_CUDA_NVCC_ARGS="--fatbin --gpu-architecture=sm_120 --generate-code=arch=compute_120,code=sm_120"
+    arch="${CUDA_ARCH:-sm_120}"
+    export EC_GPU_CUDA_NVCC_ARGS="--fatbin --gpu-architecture=$arch --generate-code=arch=compute_${arch#sm_},code=$arch"
     cd "$ZERA_ROOT/src/kernels/bellperson/$which" && cargo build --release -q ) \
     && cp "$(build_dir bellperson)/target-$which/release/bellperson_$which" "$dest"
 }
@@ -55,14 +56,17 @@ build_zera() {
   "$ZERA_CXX" -fopencilk -O3 -std=c++20 -DNDEBUG -I"$ZERA_INC" -I"$ICICLE_ROOT/icicle/include" \
     "$SRC/zera_msm_g1_cpu.cpp" "$SRC/kitcuda_cpu_stubs.cpp" -o "$NATIVE/zera_msm_bls377_cpu"
 
-  log "build: Zera twisted-Edwards MSM (CPU and GPU)"
+  log "build: Zera twisted-Edwards MSM (CPU)"
   cmake -S "$cm" -B "$NATIVE/cpp-msm-cpu" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER="$ZERA_CXX" \
     -DBUILD_WITH_CILK=ON -DBUILD_WITH_KITSUNE=OFF -DBUILD_WITH_CUDA=OFF
   cmake --build "$NATIVE/cpp-msm-cpu" --parallel "${JOBS:-4}"
-  cmake -S "$cm" -B "$NATIVE/cpp-msm-gpu" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_CXX_COMPILER="$ZERA_CXX" "-DCMAKE_CXX_FLAGS=-fzera --cuda-path=$CUDA_HOME" \
-    -DBUILD_WITH_CILK=ON -DBUILD_WITH_KITSUNE=ON -DBUILD_WITH_CUDA=OFF
-  cmake --build "$NATIVE/cpp-msm-gpu" --parallel "${JOBS:-4}"
+  if [[ ${ZERA_VERIFY_ONLY:-0} == 1 ]]; then
+    log "build: Zera twisted-Edwards MSM (GPU verification)"
+    cmake -S "$cm" -B "$NATIVE/cpp-msm-gpu" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_CXX_COMPILER="$ZERA_CXX" "-DCMAKE_CXX_FLAGS=-fzera --cuda-path=$CUDA_HOME" \
+      -DBUILD_WITH_CILK=ON -DBUILD_WITH_KITSUNE=ON -DBUILD_WITH_CUDA=OFF
+    cmake --build "$NATIVE/cpp-msm-gpu" --parallel "${JOBS:-4}"
+  fi
 }
 
 kernel_launch() {
@@ -181,14 +185,14 @@ for lg in $LOGS; do
   run zera   bls377 cpu $lg env \
     CILK_NWORKERS="${CILK_NWORKERS:-20}" MSM_LOAD_RAW="$P" "$NATIVE/zera_msm_bls377_cpu" "$lg" "$TRIALS" 14
   # cpp-msm prints "Total time is <N> ms" for one power of two per invocation.
-  for v in yrrid cpu gpu; do
+  for v in yrrid cpu; do
     if [[ "$v" == yrrid ]]; then
       binary="$B/cpp-msm-yrrid/cpp-msm"; impl=yrrid; dev=cpu
     else
       binary="$NATIVE/cpp-msm-$v/cpp-msm"; impl=zera; dev=$v
     fi
     rc=0
-    out=$(CILK_NWORKERS="${CILK_NWORKERS:-20}" timeout 900 "$binary" -d "$CPP_MSM_INPUTS/test-data" -p "$lg" --impl "$impl" 2>&1) || rc=$?
+    out=$(CILK_NWORKERS="${CILK_NWORKERS:-20}" timeout 900 "$binary" -d "$CPP_MSM_INPUTS" -p "$lg" --impl "$impl" 2>&1) || rc=$?
     echo "### cpp-msm $impl $dev 2^$lg (rc=$rc)" >> "$LOG"; echo "$out" >> "$LOG"
     t=$(sed -nE 's/.*Total time is ([0-9.]+) ms.*/\1/p' <<<"$out" | tail -1)
     if [[ $rc == 0 ]] && grep -Fxq "Correct output" <<<"$out"; then

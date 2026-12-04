@@ -112,8 +112,8 @@ def main():
         return cols
 
     table(out.with_name(out.stem + "_spark_hyrax.csv"), agg_cols(hyrax_rows, min))
-    # The published table used the minimum over runs (plot.ipynb: groupby("n").min()).
-    # OUT.csv holds the minimum, OUT_mean.csv the mean.
+    # OUT.csv holds the minimum for the end-to-end figure. OUT_mean.csv
+    # holds the mean for the memory ablation.
     for path, agg in ((out, min), (out.with_name(out.stem + "_mean.csv"), statistics.mean)):
         table(path, agg_cols(rows, agg))
 

@@ -3,13 +3,8 @@
 #   BLAKE3   GPU : Zera                     (ICICLE: recorded only)
 #   Poseidon GPU : Zeknox, Zera
 #   Poseidon CPU : Zeknox (OpenMP), Zera (OpenCilk), 20 workers
-# NOTE: "blake3 gpu zera" uses zera_merkle_icicle.cpp -- the 2026-10-04 13:13
-# version (ICICLE field types) that produced the published numbers; same workload
-# as ICICLE (2^k leaves x 128 BN254 elements). zera_merkle.cpp is a later rewrite
-# on Shockwave's field/hasher types (same roots, ~2.8x slower); reported as
-# blake3_gpu_zerasw for reference.
-# Zera's Poseidon kernels reuse Zeknox's BN254 field/Poseidon round code
-# (poseidon/element_bn128.cu), so both sides share the same arithmetic.
+# BLAKE3 uses the ICICLE field types and 128 BN254 elements per leaf.
+# Poseidon uses the same Zeknox arithmetic on both sides and eight words per leaf.
 # Output: $RESULTS/tab_merkle_raw.csv, $RESULTS/tab_merkle.csv
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
@@ -22,6 +17,7 @@ else
   B=$(build_dir tab_merkle_native)
 fi
 ZEK="$THIRD_PARTY/zeknox/native"
+POSEIDON="$ZERA_ROOT/zera-benchmarks/merkle-poseidon-vs-zeknox"
 export CILK_NWORKERS="${CILK_NWORKERS:-20}" OMP_NUM_THREADS="${OMP_NUM_THREADS:-20}"
 
 if [ -z "${SKIP_BUILD:-}" ]; then
@@ -33,23 +29,20 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   log "build: Zera BLAKE3 Merkle (GPU), paper version (ICICLE field types)"
   "$CLANG" "${GPU_FLAGS[@]}" -o "$B/zera_merkle_blake3" zera_merkle_icicle.cpp \
     -I"$ZERA_INC" -I"$ICICLE_ROOT/icicle/include"
-  log "build: Zera BLAKE3 Merkle (GPU), Shockwave field/hasher types (later rewrite)"
-  "$CLANG" "${GPU_FLAGS[@]}" -o "$B/zera_merkle_blake3_sw" zera_merkle.cpp -I"$ZERA_INC"
-  log "build: Zera Poseidon Merkle (GPU / CPU)"
-  "$CLANG" "${GPU_FLAGS[@]}" -DNDEBUG -DZERA_GPU -o "$B/zera_merkle_poseidon_gpu" \
-    zera_merkle_poseidon_bn128.cpp -I"$ZERA_INC" -I"$SRC" -I"$ZEK"
+  log "build: Zera Poseidon Merkle (CPU)"
   "$CLANG" -O3 -fopencilk -std=c++20 -DNDEBUG -I"$ZERA_INC" -I"$SRC" -I"$ZEK" \
     zera_merkle_poseidon_bn128.cpp -o "$B/zera_merkle_poseidon_cpu"
   if [[ "$verify_only" == 1 ]]; then
+    "$CLANG" "${GPU_FLAGS[@]}" -o "$B/zera_merkle_blake3_sw" zera_merkle.cpp -I"$ZERA_INC"
+    "$CLANG" "${GPU_FLAGS[@]}" -DNDEBUG -DZERA_GPU -o "$B/zera_merkle_poseidon_gpu" \
+      zera_merkle_poseidon_bn128.cpp -I"$ZERA_INC" -I"$SRC" -I"$ZEK"
     log "build: independent BLAKE3 CPU reference"
     icicle_build "$B/blake3_merkle_verify" blake3_merkle_verify.cpp
   else
     log "build: ICICLE BLAKE3 Merkle"
     icicle_build "$B/icicle_merkle" icicle_merkle.cpp
     log "build: Zeknox Poseidon Merkle (GPU)"
-    [ -f "$ZEK/build/libzeknox.a" ] || die "run scripts/setup_full.sh first (builds Zeknox)"
-    "$NVCC" -O3 -std=c++17 -I"$ZEK" zeknox_merkle_poseidon_bn128.cu -L"$ZEK/build" -lzeknox \
-      -Xcompiler -fopenmp -o "$B/zeknox_merkle_poseidon_gpu"
+    ZEKNOX_ROOT="$THIRD_PARTY/zeknox" POSEIDON_BUILD_DIR="$B/poseidon" bash "$POSEIDON/build.sh"
   fi
   log "build: Zeknox Poseidon Merkle (CPU)"
   g++ -O3 -fopenmp -std=c++17 -DNDEBUG -I"$ZEK" \
@@ -94,7 +87,7 @@ LOG="$RESULTS/tab_merkle.log"; : > "$LOG"
 RAW="$RESULTS/tab_merkle_raw.csv"
 echo "impl,hash,device,leaves,ms" > "$RAW"
 # Each harness sweeps 2^18..2^21 itself and prints CSV-like result lines;
-# leaf width 4 u64 (one BN254 element) as in the paper.
+# The separate GPU Poseidon harness uses eight words per leaf and reports medians.
 log "ICICLE BLAKE3 GPU"
 if ic=$(icicle_try ./icicle_merkle); then
   awk '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{print "icicle,blake3,gpu,"n","$3; rows++} END {exit rows!=4}' \
@@ -112,17 +105,24 @@ measure() {
 }
 log "Zera BLAKE3 GPU (paper version)"
 measure zera_merkle_blake3 '/size=/{split($0,a,"size="); n=a[2]+0} /^avg time:/{split($0,t,/ /); print "zera,blake3,gpu,"n","t[3]; rows++}'
-log "Zera BLAKE3 GPU (Shockwave types)"
-measure zera_merkle_blake3_sw '$1=="zera"&&$2=="blake3"{print "zerasw,blake3,gpu,"$3","$4; rows++}'
-log "Zera Poseidon GPU"
-measure zera_merkle_poseidon_gpu '$1=="zera"{print "zera,poseidon,gpu,"$3","$4; rows++}' 4
+log "Poseidon GPU (Zera and Zeknox, eight words per leaf)"
+ZEKNOX_ROOT="$THIRD_PARTY/zeknox" POSEIDON_BUILD_DIR="$B/poseidon" \
+  POSEIDON_RESULTS="$RESULTS/tab_merkle_poseidon_gpu" \
+  "$ZERA_PY" "$POSEIDON/run.py"
+"$ZERA_PY" - "$RESULTS/tab_merkle_poseidon_gpu/summary.csv" >>"$RAW" <<'PY'
+import csv
+import sys
+
+with open(sys.argv[1]) as stream:
+    for row in csv.DictReader(stream):
+        for implementation in ("zera", "zeknox"):
+            print(f"{implementation},poseidon,gpu,{row['leaves']},{row[f'{implementation}_median_ms']}")
+PY
 log "Zera Poseidon CPU"
-measure zera_merkle_poseidon_cpu '$1=="zera"{print "zera,poseidon,cpu,"$3","$4; rows++}' 4
-log "Zeknox Poseidon GPU"
-measure zeknox_merkle_poseidon_gpu '$1=="zeknox"{print "zeknox,poseidon,gpu,"$4","$5; rows++}' 4
+measure zera_merkle_poseidon_cpu '$1=="zera"{print "zera,poseidon,cpu,"$3","$4; rows++}' 8
 log "Zeknox Poseidon CPU"
-measure zeknox_merkle_poseidon_cpu '$1=="zeknox"{print "zeknox,poseidon,cpu,"$4","$5; rows++}' 4
-# Roots are printed next to each timing; Zera and Zeknox Poseidon roots must match.
+measure zeknox_merkle_poseidon_cpu '$1=="zeknox"{print "zeknox,poseidon,cpu,"$4","$5; rows++}' 8
+# The GPU harness validates the full tree and checks every timed root.
 grep -E "root" "$LOG" > "$RESULTS/tab_merkle_roots.txt" || true
 
 "$ZERA_PY" "$ZERA_ROOT/scripts/make_tables.py" merkle "$RAW" "$RESULTS/tab_merkle.csv"

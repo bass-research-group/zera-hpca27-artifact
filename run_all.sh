@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce all paper results: run every experiment, then plot and compare.
+# Run the workload suite, then plot the available results and compare.
 # Usage: ./run_all.sh [experiment ...]      e.g. ./run_all.sh fig_ntt_ablation tab_ntt
 # A failing experiment is reported and the others continue. Any failure makes the run exit nonzero.
 # Requires an otherwise idle GPU; see REPRODUCE-ALL.md for expected run times.
@@ -7,7 +7,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 source ./env.sh; source ./scripts/common.sh
 
-ALL=(tab_loc fig_ntt_ablation fig_hw_util tab_ntt tab_merkle tab_msm
+ALL=(fig_ntt_ablation tab_ntt tab_merkle tab_msm
      tab_sumcheck_lowering tab_shockwave_gpus fig_end2end_shockwave fig_sumcheck fig_end2end_orion
      fig_end2end_plonky3 fig_memory)
 SEL=("${@:-${ALL[@]}}")

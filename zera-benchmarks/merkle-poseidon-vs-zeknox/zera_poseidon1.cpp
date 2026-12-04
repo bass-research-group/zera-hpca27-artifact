@@ -1,10 +1,12 @@
-// Zera's level-wise cilk_gpu_for Merkle construction, adapted to Zeknox's
+// Zera's level-wise GPU Merkle construction, adapted to Zeknox's
 // original Poseidon BN128 hash. Upstream hash sources are included unchanged.
 #include "common.hpp"
-#include "cilk.h"
+#include <zera.h>
 #include "poseidon/element_bn128.cu"
 #include "poseidon/poseidon.cpp"
 #include "poseidon/poseidon_bn128.cu"
+
+extern "C" void __kitcuda_sync_current_stream();
 
 // Equivalent to upstream cpu_hash_one, with stack storage instead of per-leaf
 // heap allocation so that the function can be compiled for a GPU work item.
@@ -23,27 +25,29 @@ inline void hash_leaf(uint64_t* input, size_t words, uint64_t* output) {
 }
 
 void construct(uint64_t* input, uint64_t* tree, size_t n, size_t leaf_words) {
-    tapir_deferred_sync cilk_gpu_for (size_t i = 0; i < n; ++i) {
+    [[zera::deferred_sync, zera::target("gpu"), zera::grain_size(1)]]
+    parallel_for (size_t i = 0; i < n; ++i) {
         hash_leaf(input + i * leaf_words, leaf_words, tree + i * 4);
     }
     size_t offset = 0;
     while (n > 1) {
         uint64_t* prev = tree + offset * 4;
         uint64_t* next = prev + n * 4;
-        tapir_deferred_sync cilk_gpu_for (size_t i = 0; i < n / 2; ++i) {
+        [[zera::deferred_sync, zera::target("gpu"), zera::grain_size(1)]]
+        parallel_for (size_t i = 0; i < n / 2; ++i) {
             PoseidonBN128Hasher::cpu_hash_two(prev + i * 8, prev + i * 8 + 4, next + i * 4);
         }
         offset += n;
         n /= 2;
     }
-    sync_current_stream();
+    __kitcuda_sync_current_stream();
 }
 
 int main(int argc, char** argv) {
     Options o(argc, argv);
     size_t n = size_t(1) << o.logn;
     CUDA_CHECK(cudaSetDevice(0));
-    // ock++.py maps new[] to Kitsune's managed allocator.
+    // The native Zera compiler maps new[] to Kitsune's managed allocator.
     auto* input = new uint64_t[n * o.leaf_words];
     auto* tree = new uint64_t[(2 * n - 1) * 4];
     initialize(input, n * o.leaf_words);

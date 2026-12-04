@@ -18,16 +18,20 @@ CUDA_HOME = Path(os.environ.get("CUDA_HOME", "/usr/local/cuda-12.9"))
 ZERA_PREFIX = Path(os.environ.get("ZERA_PREFIX", Path(os.environ.get("ZERA_DEPS", ROOT / "deps")) / "zera"))
 ZEKNOX_ROOT = Path(os.environ.get("ZEKNOX_ROOT", ROOT / "baselines" / "zeknox"))
 ZERA_BENCHMARKS = Path(os.environ.get("ZERA_BENCHMARKS", ROOT / "zera-benchmarks"))
-OUT = HERE / "results"
-OUT.mkdir(exist_ok=True)
+BUILD = Path(os.environ.get("POSEIDON_BUILD_DIR", HERE / "build")).resolve()
+OUT = Path(os.environ.get("POSEIDON_RESULTS", HERE / "results"))
+OUT.mkdir(parents=True, exist_ok=True)
 ENV = os.environ.copy()
-ENV["CUDA_VISIBLE_DEVICES"] = "0"
+ENV.setdefault("CUDA_VISIBLE_DEVICES", "0")
+QUICK = os.environ.get("ZERA_QUICK") == "1"
+SIZES = [18] if QUICK else list(range(18, 22))
+SESSIONS, TRIALS, WARMUPS = (1, 2, 1) if QUICK else (3, 20, 5)
 
 def command(args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT).strip()
 
 def run(impl, logn, trials=1, warmups=1, words=8, dump=None, tag="validation"):
-    args = [str(HERE / "build" / impl), str(logn), str(trials), str(warmups), str(words)]
+    args = [str(BUILD / impl), str(logn), str(trials), str(warmups), str(words)]
     if dump is not None:
         args.append(str(dump))
     result = subprocess.run(args, capture_output=True, text=True, env=ENV, check=True)
@@ -41,7 +45,11 @@ def run(impl, logn, trials=1, warmups=1, words=8, dump=None, tag="validation"):
     return rows
 
 def git_state(path):
-    return {"commit": command(["git", "-C", str(path), "rev-parse", "HEAD"]),
+    head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                          text=True, capture_output=True)
+    if head.returncode:
+        return {"commit": None, "status": None}
+    return {"commit": head.stdout.strip(),
             "status": command(["git", "-C", str(path), "status", "--short"])}
 
 metadata = {
@@ -55,8 +63,8 @@ metadata = {
     "zeknox": git_state(ZEKNOX_ROOT),
     "zera": git_state(ZERA_BENCHMARKS),
     "runtime_environment": {k: v for k, v in ENV.items() if k.startswith(("KITCUDA", "KITRT", "CILK", "CUDA"))},
-    "method": {"leaf_words": 8, "warmups_per_process": 5, "trials_per_process": 20,
-               "processes_per_size_per_implementation": 3, "timer": "synchronized steady_clock wall time",
+    "method": {"leaf_words": 8, "warmups_per_process": WARMUPS, "trials_per_process": TRIALS,
+               "processes_per_size_per_implementation": SESSIONS, "timer": "synchronized steady_clock wall time",
                "allocation_and_input_transfer_included": False, "leaf_hashing_included": True},
 }
 (OUT / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -65,7 +73,7 @@ roots = {}
 with tempfile.TemporaryDirectory(prefix="poseidon1_validation_") as tmp:
     tmp = Path(tmp)
     cases = [(k, w) for k in (1, 2, 3, 8) for w in (5, 8, 12, 16)] + [(3, 512)]
-    for logn, words in cases + [(k, 8) for k in range(18, 22)]:
+    for logn, words in cases + [(k, 8) for k in SIZES]:
         impls = ["zeknox_poseidon1", "zera_poseidon1"]
         if logn <= 8:
             impls.insert(0, "cpu_reference")
@@ -91,15 +99,14 @@ telemetry_file = (OUT / "gpu_telemetry.csv").open("w")
 telemetry = subprocess.Popen(["nvidia-smi", "--query-gpu=timestamp,temperature.gpu,utilization.gpu,clocks.sm,clocks.mem,power.draw,memory.used", "--format=csv", "-lms", "500"], stdout=telemetry_file)
 try:
     # Rotate size order and alternate implementation order between processes.
-    for session in range(3):
-        sizes = [18, 19, 20, 21]
-        sizes = sizes[session:] + sizes[:session]
+    for session in range(SESSIONS):
+        sizes = SIZES[session:] + SIZES[:session]
         for pos, logn in enumerate(sizes):
             impls = ["zeknox_poseidon1", "zera_poseidon1"]
             if (session + pos) % 2:
                 impls.reverse()
             for impl in impls:
-                rows = run(impl, logn, trials=20, warmups=5, tag=f"session{session}")
+                rows = run(impl, logn, trials=TRIALS, warmups=WARMUPS, tag=f"session{session}")
                 if any(r["root"] != roots[logn] for r in rows):
                     raise RuntimeError(f"Measured run root mismatch: {impl}, {logn}")
                 for row in rows:
@@ -117,7 +124,7 @@ with (OUT / "samples.csv").open("w", newline="") as f:
     writer.writeheader()
     writer.writerows(samples)
 summary = []
-for logn in range(18, 22):
+for logn in SIZES:
     row = {"log2_leaves": logn, "leaves": 1 << logn, "leaf_words": 8}
     for impl in ("zera", "zeknox"):
         values = [float(r["wall_ms"]) for r in samples if int(r["log2_leaves"]) == logn and r["implementation"] == impl]

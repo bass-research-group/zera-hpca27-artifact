@@ -3,7 +3,10 @@
 This benchmark adapts Zera's level-wise GPU Cilk Merkle construction to the
 **exact `HashPoseidonBN128` semantics in the supplied Zeknox checkout**.
 It measures complete binary trees with 2^18, 2^19, 2^20, and 2^21 leaves.
-See `results/summary.csv` for measurements and `results/samples.csv` for raw trials.
+The paper reference [summary](../../reference-results/merkle-poseidon-vs-zeknox/summary.csv)
+and [run metadata](../../reference-results/merkle-poseidon-vs-zeknox/metadata.json)
+are included in the repository. A new run saves individual trials in its
+results directory.
 
 ## Results on NVIDIA GeForce RTX 5080
 
@@ -21,7 +24,7 @@ Ultra 7 265F. Across the measured processes, sampled GPU temperature
 ranged from 41 to 75 degrees C and SM clock from 2805 to 2880 MHz.
 Zera's sample standard deviations were 0.16, 0.34, 0.42, and 0.75 ms;
 Zeknox's were 0.14, 0.23, 0.38, and 0.37 ms, respectively.
-The LaTeX table is in `results/table.tex`.
+The artifact's Table VIII includes both GPU columns. [Table VIII](../../tables/expected/tab_merkle.tex)
 
 ## Hash and workload definition
 
@@ -51,29 +54,24 @@ The LaTeX table is in `results/table.tex`.
 
 `zeknox_poseidon1.cu` calls the original GPU API
 `fill_digests_buf_linear_gpu_with_gpu_ptr` with `HashPoseidonBN128`.
-The tree kernels, 64-thread block policy, hash code, and field arithmetic
-are compiled unchanged from `baselines/zeknox/native`. Only the relevant
-library sources are built, avoiding unrelated NTT/MSM dependencies.
+The Poseidon tree kernels, 64-thread block policy, hash code, and field
+arithmetic come from Zeknox. The native Table VIII setup uses the pinned
+Zeknox worktree, which adds a separate BLAKE3 variant. The standalone
+build compiles the Merkle sources and their hash dependencies.
 CUDA uses separate compilation, as in the upstream CMake configuration;
 device LTO is not enabled.
 
 `zera_poseidon1.cpp` follows the original Zera leaf loop and successive
-level loops using `cilk_gpu_for`. It includes Zeknox's CPU field and
-Poseidon sources unchanged so the OpenCilk/Kitsune compiler can offload
+level loops using `parallel_for` and `[[zera::target("gpu")]]`. It includes
+Zeknox's CPU field and Poseidon sources unchanged so the Zera compiler can offload
 the arithmetic. Its leaf wrapper replaces the CPU hasher's per-leaf heap
 allocation with a stack chunk. Deferred synchronization is enabled, with
 an explicit final stream synchronization. CUDA synchronization also
-guards the measurement boundary. This is an adaptation, not an existing
-upstream Zera Poseidon benchmark.
+guards the measurement boundary.
 
-Both builds use `-O3 -DNDEBUG`. Zeknox targets native `sm_120`. The installed
-Kitsune compiler defaults to `sm_80` with embedded PTX, which the driver
-JIT-compiles for the RTX 5080; its architecture selector does not support
-`sm_120`. JIT startup is excluded by warmups. This compiler-target difference
-is part of the tested configurations and should be disclosed in the paper.
-Kitsune's default runtime launch policy is retained. The benchmark makes
-no claim that both hash implementations or compiler configurations have
-been independently tuned to their maximum performance.
+Both builds use `-O3 -DNDEBUG`. The reference configuration uses native
+`sm_120` for Zeknox and `sm_80` with embedded PTX for Zera. The RTX 5080 driver
+JIT-compiles the PTX. The warmups exclude JIT startup from reported timings.
 
 ## Timing protocol
 
@@ -84,7 +82,7 @@ synchronization. It is not the sum of kernel execution times.
 
 Allocation, deterministic input generation, initial host-to-device
 prefetch, warmup, output verification, and deallocation are excluded.
-Both implementations use managed allocations prefetched to GPU 0; Zera
+Both implementations use managed allocations prefetched to the first visible GPU; Zera
 uses its normal Kitsune allocator and generated prefetch calls. Buffers
 are reused across trials, and the host does not read the tree during the
 timed series. Output-root retrieval is outside the timer.
@@ -121,22 +119,26 @@ both implementations (8 leaves, 12 words per leaf). Separate Nsight
 Systems traces at 2^18 leaves confirmed 19 GPU kernels per construction
 for each implementation: one leaf kernel and 18 internal levels,
 including the root. Profiling and sanitizer timings are excluded from
-the reported samples. Their logs and traces are retained in `results/`.
+the reported samples.
 
-From this directory:
+Run `./run_all.sh tab_merkle` from the artifact root to collect both GPU
+columns together with the other Table VIII measurements. [Setup and run guide](../../REPRODUCE-ALL.md#run-the-workload-experiments)
+
+To run only this comparison, first prepare the compiler and baseline
+submodules as described in the reproduction guide. From this directory:
 
 ```sh
+mkdir -p build results
 bash build.sh > build/build.log 2>&1
 python3 run.py > results/run.log 2>&1
 ```
 
-The `build/` and `results/` directories are included in the workspace.
-If starting with neither directory, create them before redirecting logs.
-Build the native compiler with `scripts/build_compilers.sh` from the artifact
-root or set `ZERA_PREFIX` to its install prefix. Set `CUDA_HOME` to choose a
-different toolkit and `CUDA_ARCH` to choose the Zeknox GPU target. The defaults
-are CUDA 12.9 and `sm_120`. The runner records the selected compiler and toolkit
-versions.
+Set `ZERA_PREFIX` to the absolute compiler install prefix when it differs
+from the artifact default. Select the toolkit with `CUDA_HOME`, the Zeknox
+target with `CUDA_ARCH`, and Zera's PTX target with `CUDAABI_TARGET`. The
+defaults are CUDA 12.9, `sm_120`, and `sm_80`, respectively. Set
+`ZERA_QUICK=1` for one short timing session at 2¹⁸ leaves.
+
 The standalone binaries accept:
 
 ```text
