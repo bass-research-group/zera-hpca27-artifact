@@ -20,7 +20,9 @@
 #include <cstring>
 #include <cuda_runtime.h>
 #include <mutex>
-#include <kitsune.h>
+#include <zera.h>
+
+#define cilk_gpu_for [[zera::target("gpu"), zera::grain_size(1)]] parallel_for
 
 using bb::exp_power_of_2;
 using bb::fadd;
@@ -106,7 +108,7 @@ static T *ws_grow_device(T *&ptr, size_t &cap, size_t n) {
 }
 static uint32_t *ws_buf(size_t n) {
   // The host never dereferences the LDE workspace. Device-only allocation
-  // prevents Kitsune's per-forall UVM prefetch policy from bouncing ownership
+  // prevents Kitsune's GPU-loop prefetch policy from bouncing ownership
   // between CPU and GPU while host code prepares scalar launch parameters.
   return ws_grow_device(g_ws.buf, g_ws.buf_cap, n);
 }
@@ -142,7 +144,7 @@ __attribute__((noinline)) static void reverse_rows_batched(uint32_t *values,
                                                            int batch) {
   const size_t stride = height * width;
   const size_t work = size_t(batch) * height * width;
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t col = idx % width;
     size_t rest = idx / width;
     const size_t i = rest % height;
@@ -213,7 +215,7 @@ idft_first_half_fused(uint32_t *values, const uint32_t *twiddles, size_t height,
       (width + COLS_PER_THREAD - 1) / COLS_PER_THREAD;
   const size_t work = chunks * col_groups;
 
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t cg = idx % col_groups;
     const size_t chunk = idx / col_groups;
     const size_t col = cg * COLS_PER_THREAD;
@@ -250,7 +252,7 @@ idft_second_half_fused(uint32_t *values, const uint32_t *twiddles_br,
       (width + COLS_PER_THREAD - 1) / COLS_PER_THREAD;
   const size_t work = chunks * col_groups;
 
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t cg = idx % col_groups;
     const size_t chunk = idx / col_groups;
     const size_t col = cg * COLS_PER_THREAD;
@@ -290,7 +292,7 @@ coset_first_half_fused(uint32_t *values, const uint32_t *packed_tw,
   const size_t stride = height * width;
   const size_t work = size_t(batch) * chunks * col_groups;
 
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t cg = idx % col_groups;
     size_t rest = idx / col_groups;
     const size_t chunk = rest % chunks;
@@ -332,7 +334,7 @@ coset_second_half_fused(uint32_t *values, const uint32_t *packed_tw,
   const size_t stride = height * width;
   const size_t work = size_t(batch) * chunks * col_groups;
 
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t cg = idx % col_groups;
     size_t rest = idx / col_groups;
     const size_t chunk = rest % chunks;
@@ -372,7 +374,7 @@ coset_distribute(const uint32_t *src, uint32_t *all, size_t height,
   const size_t col_groups =
       (width + COLS_PER_THREAD - 1) / COLS_PER_THREAD;
   const size_t work = (cosets - 1) * pairs * col_groups;
-  forall(size_t idx = 0; idx < work; ++idx) {
+  cilk_gpu_for (size_t idx = 0; idx < work; ++idx) {
     const size_t cg = idx % col_groups;
     size_t rest = idx / col_groups;
     const size_t pair = rest % pairs;
@@ -396,14 +398,14 @@ coset_distribute(const uint32_t *src, uint32_t *all, size_t height,
 
 __attribute__((noinline)) static void copy_n(const uint32_t *in, uint32_t *out,
                                              size_t n) {
-  forall(size_t i = 0; i < n; ++i) out[i] = in[i];
+  cilk_gpu_for (size_t i = 0; i < n; ++i) out[i] = in[i];
 }
 
 __attribute__((noinline)) static void
 gather_rows(const uint32_t *in, const size_t *indices, uint32_t *out,
             size_t count, size_t width) {
   const size_t elements = count * width;
-  forall(size_t i = 0; i < elements; ++i) {
+  cilk_gpu_for (size_t i = 0; i < elements; ++i) {
     const size_t row = i / width;
     const size_t column = i - row * width;
     out[i] = in[indices[row] * width + column];
@@ -414,7 +416,7 @@ __attribute__((noinline)) static void
 materialize_natural_rows(const uint32_t *bit_reversed, uint32_t *natural,
                          size_t height, size_t width, int log_height) {
   const size_t elements = height * width;
-  forall(size_t i = 0; i < elements; ++i) {
+  cilk_gpu_for (size_t i = 0; i < elements; ++i) {
     const size_t row = i / width;
     const size_t column = i - row * width;
     const size_t physical = reverse_bits_len(row, log_height);
@@ -426,7 +428,7 @@ __attribute__((noinline)) static void
 interpolate_ext4(const uint32_t *values, const uint32_t *weights,
                  uint32_t *out, size_t rows, size_t width) {
   const size_t outputs = width * 4;
-  forall(size_t i = 0; i < outputs; ++i) {
+  cilk_gpu_for (size_t i = 0; i < outputs; ++i) {
     const size_t column = i / 4;
     const size_t basis = i & 3;
     uint32_t sum = 0;
@@ -441,7 +443,7 @@ __attribute__((noinline)) static void
 compress_rows_ext4(const uint32_t *values, const uint32_t *powers,
                    uint32_t *out, size_t height, size_t width) {
   const size_t outputs = height * 4;
-  forall(size_t i = 0; i < outputs; ++i) {
+  cilk_gpu_for (size_t i = 0; i < outputs; ++i) {
     const size_t row = i / 4;
     const size_t basis = i & 3;
     uint32_t sum = 0;
@@ -459,7 +461,7 @@ keccak_quotient_ext4(const uint32_t *values, const uint32_t *weights,
                      const uint32_t *inverse_vanishing, uint32_t *out,
                      size_t height, size_t width, size_t next_step,
                      int log_height) {
-  forall(size_t row = 0; row < height; ++row) {
+  cilk_gpu_for (size_t row = 0; row < height; ++row) {
     const size_t next_row = (row + next_step) & (height - 1);
     const size_t physical = reverse_bits_len(row, size_t(log_height));
     const size_t next_physical =
@@ -482,7 +484,7 @@ generate_keccak_trace(const uint64_t *inputs, size_t num_inputs,
   const size_t blocks =
       (height + gpu_keccak_trace::NUM_ROUNDS - 1) /
       gpu_keccak_trace::NUM_ROUNDS;
-  forall(size_t block = 0; block < blocks; ++block) {
+  cilk_gpu_for (size_t block = 0; block < blocks; ++block) {
     const size_t first_row = block * gpu_keccak_trace::NUM_ROUNDS;
     const size_t row_count =
         (height - first_row < gpu_keccak_trace::NUM_ROUNDS)
@@ -601,7 +603,7 @@ static void coset_dit_batched(uint32_t *values, size_t height, size_t width,
 __attribute__((noinline)) static void
 sha256_rows(const uint32_t *values, uint8_t *digests, size_t height,
             size_t width) {
-  forall(size_t row = 0; row < height; ++row) {
+  cilk_gpu_for (size_t row = 0; row < height; ++row) {
     gpu_sha256::hash_babybear_row(values + row * width, width,
                                   digests + row * 32);
   }
@@ -610,7 +612,7 @@ sha256_rows(const uint32_t *values, uint8_t *digests, size_t height,
 __attribute__((noinline)) static void
 sha256_parent_layer(const uint8_t *children, uint8_t *parents,
                     size_t parent_count) {
-  forall(size_t parent = 0; parent < parent_count; ++parent) {
+  cilk_gpu_for (size_t parent = 0; parent < parent_count; ++parent) {
     gpu_sha256::hash_bytes(children + parent * 64, 64,
                           parents + parent * 32);
   }

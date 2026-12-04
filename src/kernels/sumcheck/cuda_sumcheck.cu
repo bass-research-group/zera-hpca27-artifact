@@ -561,7 +561,7 @@ int main(int argc, char *argv[]) {
     int n_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
     int trials = 10;
 
-    const char *csv_path = "../chengyuan_bench/data/cuda_sumcheck_spartan.csv";
+    const char *csv_path = "cuda_sumcheck_spartan.csv";
     if (argc > 1) csv_path = argv[1];
 
     std::vector<double> prover_s(n_sizes);

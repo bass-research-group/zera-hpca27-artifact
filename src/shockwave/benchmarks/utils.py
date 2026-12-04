@@ -1,12 +1,10 @@
 import os
 import re
 import selectors
-import socket
 import subprocess
 import sys
 import time
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, TextIO
 
@@ -25,16 +23,9 @@ def build(build: str):
     )
 
 
-@lru_cache(maxsize=None)
-def is_on_cluster() -> bool:
-    """Check if the machine is on the cluster."""
-    hostname = socket.gethostname()
-    return hostname not in ["chengyuan-arch", "ubuntu-act1250"]
-
-
 def get_filename(benchmark_name: str) -> str:
     """Get a unique filename for the benchmark result with necessary metadata for reproducibility."""
-    machine_name = socket.gethostname()
+    machine_name = os.environ.get("ZERA_BENCHMARK_LABEL", "local")
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     head_commits = [
         get_opencilk_commit_hash(),
@@ -55,16 +46,6 @@ def run_benchmark_once(
 ) -> float:
     """Run a benchmark using the given environment variables."""
     args = pre_args + [f"{build}/cu-zksnark", "test", test_name]
-
-    # # Are we running on NCSA Delta?
-    # on_delta = re.match(r"gpu[ab]\d+", socket.gethostname()) is not None
-    # if "kitsune" in build and on_delta:
-    #     # Appoint GPU 3 to this process.
-    #     env = env | {"CUDA_VISIBLE_DEVICES": "3"}
-    #     # Delta's GPUs have different affinities to CPU cores. In particular,
-    #     # GPU 3 is affined to cores 0-15. Force the process to run on those cores.
-    #     # Otherwise we get significant noise in the measurements.
-    #     args = ["taskset", "-c", "0-15"] + args
 
     print(f"Running benchmark: {test_name}: {' '.join(args)}, {env}")
 
@@ -241,9 +222,9 @@ def get_opencilk_commit_hash() -> str:
                 base_path = Path(match.group("path"))
     if base_path is None:
         raise RuntimeError("Could not find OpenCilk repo path")
-    if is_on_cluster():
-        with open(base_path / "commit", "r") as f:
-            return f.read().strip()[:8]
+    commit_file = base_path / "commit"
+    if commit_file.is_file():
+        return commit_file.read_text().strip()[:8]
     try:
         return check_and_get_commit_hash(
             base_path / "../opencilk-project",
@@ -269,9 +250,9 @@ def get_kitsune_commit_hash() -> str:
                 base_path = Path(match.group("path"))
     if base_path is None:
         raise RuntimeError("Could not find Kitsune repo path")
-    if is_on_cluster():
-        with open(base_path / "commit", "r") as f:
-            return f.read().strip()[:8]
+    commit_file = base_path / "commit"
+    if commit_file.is_file():
+        return commit_file.read_text().strip()[:8]
     return check_and_get_commit_hash(
         base_path / "../kitsune",
         LLVM_WATCH_PREFIX,

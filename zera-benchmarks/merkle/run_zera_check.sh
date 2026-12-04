@@ -1,8 +1,9 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-
-python3 ../ock++.py --debug -std=c++20 -O2 -o check_zera_merkle check_zera_merkle.cpp -I/home/magpie/zera-icicle-benchmarks/include -I/home/magpie/icicle-install/icicle/include -L/home/magpie/icicle-install/icicle/lib -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,/home/magpie/icicle-install/icicle/lib/
+python3 "$ZERA_LEGACY_WRAPPER" --debug -std=c++20 -O2 -o check_zera_merkle check_zera_merkle.cpp \
+  "-I$ZERA_BENCHMARK_DIR/include" "-I$ICICLE_INCLUDE_DIR" \
+  "-L$ICICLE_LIB_DIR" -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 \
+  "-Wl,-rpath,$ICICLE_LIB_DIR/"
 
 ./check_zera_merkle

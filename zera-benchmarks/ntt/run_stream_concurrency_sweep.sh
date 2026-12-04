@@ -1,15 +1,12 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # Comprehensive stream concurrency measurement
 # Profiles actual concurrent streams vs MAX_CONNECTIONS limit
 
 set -e
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-export CUDA_HOME=/usr/local/cuda-12.9
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR=/home/mrowkam/icicle/lib/backend
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 LOG_N=16
 BATCH=64

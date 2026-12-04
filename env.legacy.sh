@@ -1,0 +1,11 @@
+# Environment for manual comparisons with the historical two-compiler build.
+export ZERA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export ZERA_DEPS="${ZERA_DEPS:-$ZERA_ROOT/deps}"
+export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.9}"
+export ZERA_CC_ROOT="${ZERA_CC_ROOT:-$ZERA_DEPS/kitsune/build}"
+export ZERA_NTT_CC_ROOT="${ZERA_NTT_CC_ROOT:-$ZERA_DEPS/kitsune-ntt/build}"
+export OPENCILK_ROOT="${OPENCILK_ROOT:-$ZERA_DEPS/opencilk-project/build}"
+export OPENCILK_PATH="${OPENCILK_PATH:-$OPENCILK_ROOT}"
+export KITSUNE_PATH="${KITSUNE_PATH:-$ZERA_CC_ROOT}"
+export SHOCKWAVE_KITSUNE="${SHOCKWAVE_KITSUNE:-$ZERA_CC_ROOT}"
+export SHOCKWAVE_OCK="${SHOCKWAVE_OCK:-$ZERA_ROOT/src/kernels/ock++.py}"

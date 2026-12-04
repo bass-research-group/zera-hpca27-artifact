@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keccak trace+prove scaling plot in zera-icicle-benchmarks chengyuan style."""
+"""Keccak trace and proof generation scaling plot."""
 
 from pathlib import Path
 
@@ -18,7 +18,7 @@ plt.rcParams.update({
     "legend.fontsize": 8,
 })
 
-# Match chengyuan_bench/plot.ipynb proof-generation legend (colors/markers).
+# Match the paper’s proof-generation legend (colors and markers).
 # CSV implementation -> (label, color, marker, markerfacecolor)
 SERIES = [
     ("rust_serial",   "Rust (single-threaded)", "tab:brown",  "o", "tab:brown"),

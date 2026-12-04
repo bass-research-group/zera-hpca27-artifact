@@ -1,21 +1,16 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-
-export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.9}"
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR="${ICICLE_BACKEND_INSTALL_DIR:-/home/mrowkam/icicle/lib/backend}"
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ICICLE_ROOT="${ICICLE_ROOT:-/home/mrowkam/icicle}"
 
 clang++ -O2 -o icicle_ntt icicle_ntt.cpp \
   -I"$REPO_ROOT/include" \
-  -I"$ICICLE_ROOT/icicle/include" \
-  -L"$ICICLE_ROOT/build" \
+  -I"$ICICLE_INCLUDE_DIR" \
+  -L"$ICICLE_LIB_DIR" \
   -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 \
-  -Wl,-rpath,"$ICICLE_ROOT/build"
+  -Wl,-rpath,"$ICICLE_LIB_DIR"
 
 ./icicle_ntt

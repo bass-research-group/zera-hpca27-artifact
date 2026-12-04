@@ -1,16 +1,13 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-export CUDA_HOME=/usr/local/cuda-12.9
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-
-python3 ../ock++.py -std=c++20 -O2 \
+python3 "$ZERA_LEGACY_WRAPPER" -std=c++20 -O2 \
   -o zera_msm_253 zera_msm_253.cpp \
-  -I/home/mrowkam/zera-icicle-benchmarks/include \
-  -I/home/mrowkam/icicle/icicle/include \
-  -Wl,-rpath,/home/mrowkam/icicle/build
+  "-I$ZERA_BENCHMARK_DIR/include" \
+  "-I$ICICLE_INCLUDE_DIR" \
+  "-Wl,-rpath,$ICICLE_LIB_DIR"
 
 ./zera_msm_253

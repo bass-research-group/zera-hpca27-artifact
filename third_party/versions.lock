@@ -11,8 +11,8 @@
 #   scripts/build_compilers.sh.
 #
 # Used unpatched, straight from the submodule: baselines/icicle (625532a).
-# cpp-msm (ma-chengyuan/cpp-msm @ 05f4194 +
-# patches/cpp-msm-local.patch) is vendored in src/cpp-msm.
+# The cpp-msm implementation at 05f4194 plus the local patch is vendored in
+# src/cpp-msm. kind=input pins the LFS tree used by scripts/fetch_msm_inputs.sh.
 
 blst          baseline https://github.com/supranational/blst.git             4f72b303888fd02d402a786eeb3d35ac38263ac2
 cuZK          baseline https://github.com/speakspeak/cuZK.git                88e3295cada379abe06240df23ec6c9fc0f648b2
@@ -24,8 +24,18 @@ icicle-snark  baseline https://github.com/ingonyama-zk/icicle-snark.git      bf0
 # Rust Plonky3 baseline (Fig. perf-end2end (c)); patches/Plonky3.patch adds --num-hashes and phase timers
 Plonky3       baseline https://github.com/Plonky3/Plonky3.git                c838a4cd116d1feb7a9e0d7ac54f5672a97235f4
 # Rust Shockwave reference (Fig. perf-end2end (a) rust / rust-serial); lcpc submodule @ 02900c1
-shockwave-rs  baseline https://github.com/ma-chengyuan/Spartan.git           e8f90218bbad82f6a784a66b71612c660016ff8c
+shockwave-rs  baseline git@github.com:bass-research-group/zera-hpca27-artifact.git 849a53f79819412a6de9af593eeef204f68f7f9d
 
-kitsune-cma   compiler https://github.com/ma-chengyuan/kitsune.git           049800bad40e785ef5f85cd9aea6a940caf122d6
-kitsune-ntt   compiler https://github.com/MMRROOO/kitsune.git                85ae825fa6698c6f479620a64e951edcdb4d22aa
-opencilk      compiler https://github.com/ma-chengyuan/opencilk-project.git  b644df12986682b8dda843542a65839916798245
+# Native Zera driver and runtimes used for the Zera workloads and compiler smoke suite.
+kitsune-native compiler git@github.com:bass-research-group/zera-compiler.git c00e7ed63fc1bdcd0298aef56fc60dfd9d1fe2b9
+# Historical toolchains for explicit legacy builds.
+kitsune-cma   compiler git@github.com:bass-research-group/zera-compiler.git 049800bad40e785ef5f85cd9aea6a940caf122d6
+kitsune-ntt   compiler git@github.com:bass-research-group/zera-compiler.git 85ae825fa6698c6f479620a64e951edcdb4d22aa
+opencilk      compiler git@github.com:bass-research-group/zera-compiler.git b644df12986682b8dda843542a65839916798245
+
+# Runtimes in the historical two-tree integration, required by build_compilers.sh opencilk.
+cheetah       compiler git@github.com:bass-research-group/zera-compiler.git 4af05d4cfb7f693ed9fa05fa98126222204ab568
+cilktools     compiler git@github.com:bass-research-group/zera-compiler.git fc0af2000b7911fa1d8282ef7f910621c66e0921
+
+# Table IX twisted-Edwards vectors in the artifact/cpp-msm-inputs branch.
+cpp-msm-inputs input git@github.com:bass-research-group/zera-hpca27-artifact.git 0eff006c87cbc04933c31dc34d789f6fbccae7b9

@@ -1,23 +1,20 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # NTT Nested Loop Strategy Ablation
 # Compares Zera (nested multi-stream) vs Flattened (single kernel)
 
 set -e
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-export CUDA_HOME=/usr/local/cuda-12.9
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR=/home/mrowkam/icicle/lib/backend
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-INCLUDE_FLAGS="-I/home/mrowkam/zera-icicle-benchmarks/include -I/home/mrowkam/icicle/icicle/include"
-LINK_FLAGS="-L/home/mrowkam/icicle/build -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,/home/mrowkam/icicle/build"
+INCLUDE_FLAGS=("-I$ZERA_BENCHMARK_DIR/include" "-I$ICICLE_INCLUDE_DIR")
+LINK_FLAGS=("-L$ICICLE_LIB_DIR" -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 "-Wl,-rpath,$ICICLE_LIB_DIR")
 
 echo "Building NTT nested ablation..." >&2
-python3 ../ock++.py -std=c++20 -O2 \
+python3 "$ZERA_LEGACY_WRAPPER" -std=c++20 -O2 \
   -o ntt_nested_ablation ntt_nested_ablation.cpp \
-  $INCLUDE_FLAGS $LINK_FLAGS 2>&1 | grep -v "^ptxas\|^libdevice\|^fatbinary" >&2
+  "${INCLUDE_FLAGS[@]}" "${LINK_FLAGS[@]}" 2>&1 | grep -v "^ptxas\|^libdevice\|^fatbinary" >&2
 
 echo "" >&2
 echo "Running nested loop ablation..." >&2

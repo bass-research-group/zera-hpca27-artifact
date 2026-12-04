@@ -15,6 +15,8 @@
 #include <bit>
 #include <kitsune.h>
 
+#define ntt_gpu_for [[zera::target("gpu")]] forall
+
 static int clog2_i(size_t x) { return x <= 1 ? 0 : (int)std::bit_width(x - 1); }
 
 // One radix-2 stage = one kernel launch. Kept in its own noinline function so
@@ -26,7 +28,7 @@ static void stage(scalar_t *x, const scalar_t *omega_br,
     const size_t half  = n >> 1;
     const size_t t     = (size_t)1 << log_t;
     const size_t tmask = t - 1;
-    forall (size_t bij = 0; bij < (size_t)batch * half; bij++) {
+    ntt_gpu_for (size_t bij = 0; bij < (size_t)batch * half; bij++) {
         const size_t b  = bij / half;
         const size_t ij = bij - b * half;
         scalar_t *xb = x + b * n;

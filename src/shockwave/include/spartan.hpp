@@ -1,6 +1,7 @@
 #pragma once
 
 #include "poly_commit.hpp"
+#include "proof_profile.hpp"
 #include "spark.hpp"
 
 template <PolyCommitScheme PC> struct Spartan {
@@ -139,6 +140,8 @@ void Spartan<PC>::prove(ProverTranscript &pt, const Params &pp,
                         const Commitment &c, const Secret &s, const R1CS &r1cs,
                         const R1CSWitness &witness) {
     NamedRegionTimer _timer{"spartan_prove"};
+    ProofProfile profile;
+    profile.phase("phase:witness_commit");
     const std::vector<Scalar> &z = witness.z;
 
     // Commit to the private variables
@@ -147,6 +150,7 @@ void Spartan<PC>::prove(ProverTranscript &pt, const Params &pp,
     const DensePoly poly_z_priv{z_priv_vars};
     const auto [c_z, s_z] = PC::commit(pt, "z", pp.pp_poly_z, poly_z_priv);
 
+    profile.phase("phase:witness_prepare_cpu");
     // Create an extended z
     const std::vector<Scalar> z_ext = [&] {
         std::vector<Scalar> z_ext = z;
@@ -160,11 +164,14 @@ void Spartan<PC>::prove(ProverTranscript &pt, const Params &pp,
                       [&] { return Scalar::random(rng); });
         return tau;
     }();
+    profile.phase("phase:r1cs_products");
     auto [Az, Bz, Cz] = r1cs.compute_prods_as_polys(witness);
     // DensePoly eq_tau{EqPoly{tau}.evals()};
+    profile.phase("phase:sumcheck_one");
     const auto rx = prove_sumcheck_phase_one(pt, tau, Az, Bz, Cz);
     EXPECT(Az.n_vars() == 0 && Bz.n_vars() == 0 && Cz.n_vars() == 0);
 
+    profile.phase("phase:claims_cpu");
     const Scalar claim_Az = Az.evals()[0];
     const Scalar claim_Bz = Bz.evals()[0];
     const Scalar claim_Cz = Cz.evals()[0];
@@ -178,11 +185,14 @@ void Spartan<PC>::prove(ProverTranscript &pt, const Params &pp,
     const Scalar r_C = Scalar::random(rng);
 
     const Scalar claim_p2 = claim_Az * r_A + claim_Bz * r_B + claim_Cz * r_C;
+    profile.phase("phase:specialize");
     const auto [evals_A, evals_B, evals_C] =
         specialize_on_x(r1cs, std::span{rx});
+    profile.phase("phase:combine_abc");
     DensePoly evals_ABC =
         compute_evals_ABC(evals_A, evals_B, evals_C, r_A, r_B, r_C);
     DensePoly z_poly{std::move(z_ext)};
+    profile.phase("phase:sumcheck_two");
     const auto ry = prove_sumcheck_phase_two(pt, evals_ABC, z_poly, claim_p2);
 
     EXPECT(ry.size() - 1 == poly_z_priv.n_vars());
@@ -191,16 +201,21 @@ void Spartan<PC>::prove(ProverTranscript &pt, const Params &pp,
     if (prefers_cuda())
         poly_z_priv.ensure_on_gpu();
 #endif
+    profile.phase("phase:witness_evaluate");
     const auto eval_z_priv = poly_z_priv.evaluate(ry_priv);
     pt.send_commit("eval_z_priv", eval_z_priv.serialize());
 
+    profile.phase("phase:witness_open");
     PC::eval_prove(pt, "z", pp.pp_poly_z, c_z, s_z, ry_priv, eval_z_priv);
 
+    profile.phase("phase:abc_evaluate");
     const auto [v_A, v_B, v_C] = compute_v_ABC(evals_A, evals_B, evals_C, ry);
+    profile.phase("phase:abc_transcript_cpu");
     pt.send_commit("v_A", v_A.serialize());
     pt.send_commit("v_B", v_B.serialize());
     pt.send_commit("v_C", v_C.serialize());
 
+    profile.phase("phase:spark_proof");
     SMPC::eval_prove(pt, "ABC", pp.pp_spark, c.c_spark, s.s_spark, rx, ry,
                      std::vector<Scalar>{v_A, v_B, v_C});
 }

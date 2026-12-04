@@ -12,6 +12,8 @@
 #include <bit>
 #include <kitsune.h>
 
+#define ntt_gpu_for [[zera::target("gpu")]] forall
+
 static int clog2_i(size_t x) { return x <= 1 ? 0 : (int)std::bit_width(x - 1); }
 
 __attribute__((noinline))
@@ -20,7 +22,7 @@ static void stage(scalar_t *x, const scalar_t *omega_br,
     const size_t half  = n >> 1;
     const size_t t     = (size_t)1 << log_t;
     const size_t tmask = t - 1;
-    forall (size_t ij = 0; ij < half; ij++) {
+    ntt_gpu_for (size_t ij = 0; ij < half; ij++) {
         const size_t i = ij >> log_t;
         const size_t j = (i << (log_t + 1)) + (ij & tmask);
         const scalar_t tmp = BFLY_TWMUL(x[j + t], i, omega_br);

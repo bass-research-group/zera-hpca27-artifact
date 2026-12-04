@@ -1,4 +1,5 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # NTT ablation study (batch=1, sizes log14..log21)
 #
 # Progression of Zera implementations, holding field arithmetic constant
@@ -11,40 +12,34 @@
 #   icicle    : production Icicle CUDA NTT library
 cd "$(dirname "$0")"
 
-export CUDA_HOME=/usr/local/cuda-12.9
-KITBUILD=/home/mrowkam/kitsune_mario/build
 OCILK_DIR=$KITBUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu
-export LD_LIBRARY_PATH=$KITBUILD/lib/clang/19/lib:$OCILK_DIR:$CUDA_HOME/lib64:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH="$KITBUILD/lib/clang/19/lib:$OCILK_DIR:$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 CLANG=$KITBUILD/bin/clang++
 NVCC=$CUDA_HOME/bin/nvcc
 KITCUDA_BC=$KITBUILD/lib/clang/19/lib/kitcuda.bc
 export CUDAABI_TARGET="${ARCH:-sm_80}"
 
-INC="-I/home/mrowkam/zera-icicle-benchmarks/include \
- -I/home/mrowkam/zera-icicle-benchmarks/icicle-snark/icicle/include \
- -I/home/mrowkam/zera-icicle-benchmarks/icicle-snark/icicle/backend/cuda/include"
-DEVFLAGS="-std=c++20 -O2 -ftapir=cuda -mllvm -kitcuda-runtime-bc-path=$KITCUDA_BC -mllvm -cuabi-embed-ptx"
-LINK="-L$OCILK_DIR -Wl,-rpath,$OCILK_DIR -lopencilk -lopencilk-personality-cpp"
+INC=("-I$ZERA_BENCHMARK_DIR/include" "-I$ICICLE_SNARK_ROOT/icicle/include" "-I$ICICLE_SNARK_ROOT/icicle/backend/cuda/include")
+DEVFLAGS=(-std=c++20 -O2 -ftapir=cuda -mllvm "-kitcuda-runtime-bc-path=$KITCUDA_BC" -mllvm -cuabi-embed-ptx)
+LINK=("-L$OCILK_DIR" "-Wl,-rpath,$OCILK_DIR" -lopencilk -lopencilk-personality-cpp)
 
 # Full Icicle install (CUDA backend NTT), distinct from the header-only
 # icicle-snark field math used by the Zera kernels above.
-ICICLE_ROOT="${ICICLE_ROOT:-/home/mrowkam/icicle}"
-export LIBRARY_PATH=$CUDA_HOME/lib64:$ICICLE_ROOT/build${LIBRARY_PATH:+:$LIBRARY_PATH}
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$ICICLE_ROOT/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR="${ICICLE_BACKEND_INSTALL_DIR:-$ICICLE_ROOT/lib/backend}"
-ICICLE_INC="-I/home/mrowkam/zera-icicle-benchmarks/include -I$ICICLE_ROOT/icicle/include"
-ICICLE_LINK="-L$ICICLE_ROOT/build -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,$ICICLE_ROOT/build"
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ICICLE_INC=("-I$ZERA_BENCHMARK_DIR/include" "-I$ICICLE_INCLUDE_DIR")
+ICICLE_LINK=("-L$ICICLE_LIB_DIR" -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 "-Wl,-rpath,$ICICLE_LIB_DIR")
 
 echo ">>> compiling shared host harness" >&2
-$CLANG -std=c++20 -O2 -ftapir=cuda $INC -c ntt_host.cpp -o ntt_host.o 2>/dev/null
+"$CLANG" -std=c++20 -O2 -ftapir=cuda "${INC[@]}" -c ntt_host.cpp -o ntt_host.o 2>/dev/null
 
 # build_dev <name> <src> <extra_defs...>   (kitsune -ftapir kernels)
 build_dev() {
   local name="$1" src="$2"; shift 2; local defs="$*"
   echo ">>> building $name ($src $defs)" >&2
-  $CLANG $DEVFLAGS $defs $INC -c "$src" -o "abl_$name.o" 2>/tmp/abl_$name.log \
+  "$CLANG" "${DEVFLAGS[@]}" $defs "${INC[@]}" -c "$src" -o "abl_$name.o" 2>/tmp/abl_$name.log \
     || { echo "  compile FAILED ($name):"; tail -8 /tmp/abl_$name.log; return 1; }
-  $CLANG $DEVFLAGS "abl_$name.o" ntt_host.o -o "zera_abl_$name" $LINK 2>/dev/null
+  "$CLANG" "${DEVFLAGS[@]}" "abl_$name.o" ntt_host.o -o "zera_abl_$name" "${LINK[@]}" 2>/dev/null
 }
 
 build_dev radix2    ntt_radix2.cpp
@@ -57,13 +52,13 @@ build_dev twolevel  ntt_kernels.cpp -DMTILE=10 -DUSE_ZPTX_MUL=1 -DUSE_VEC_COPY=0
 build_dev optimized ntt_kernels.cpp -DMTILE=10 -DUSE_ZPTX_MUL=0 -DUSE_CM_RAW=1 -DUSE_VEC_COPY=1
 
 echo ">>> building cuda (nvcc reference)" >&2
-$NVCC -O3 -std=c++17 -arch=native --expt-relaxed-constexpr $INC \
+"$NVCC" -O3 -std=c++17 -arch=native --expt-relaxed-constexpr "${INC[@]}" \
   cuda_batched.cu -o cuda_batched 2>/tmp/abl_cuda.log \
   || { echo "  cuda compile FAILED"; tail -8 /tmp/abl_cuda.log; }
 
 echo ">>> building icicle (production CUDA NTT)" >&2
-clang++ -O2 -std=c++17 $ICICLE_INC ntt_icicle_bench.cpp -o abl_icicle \
-  $ICICLE_LINK 2>/tmp/abl_icicle.log \
+clang++ -O2 -std=c++17 "${ICICLE_INC[@]}" ntt_icicle_bench.cpp -o abl_icicle \
+  "${ICICLE_LINK[@]}" 2>/tmp/abl_icicle.log \
   || { echo "  icicle compile FAILED"; tail -8 /tmp/abl_icicle.log; }
 
 echo "" >&2

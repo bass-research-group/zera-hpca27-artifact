@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HARNESS="$ROOT/harness"
 if [ -f "$HARNESS/env.sh" ]; then source "$HARNESS/env.sh"; else source "$HARNESS/env.example.sh"; fi
 export PATH="$CUDA_HOME/bin:$PATH"
+export ZERA_PREFIX="${ZERA_PREFIX:-${ZERA_DEPS:-$ROOT/deps}/zera}"
+ZERA_CXX="$ZERA_PREFIX/bin/clang++"
 
 RUN_ID=${RUN_ID:-$(date +%Y%m%d-%H%M%S)-$(hostname -s)}
 OUT="$ROOT/results/$RUN_ID/$TABLE"

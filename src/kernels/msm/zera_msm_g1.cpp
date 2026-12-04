@@ -15,10 +15,7 @@
 #include "icicle/curves/params/bls12_377.h"
 using namespace bls12_377;
 
-#include <kitsune.h>
-#ifdef sync
-#undef sync
-#endif
+#include <zera.h>
 
 template <size_t N, size_t W>
 auto split(const scalar_t &scalar) -> std::array<uint32_t, (N + W - 1) / W> {
@@ -36,7 +33,7 @@ auto split(const scalar_t &scalar) -> std::array<uint32_t, (N + W - 1) / W> {
     return result;
 }
 
-#define cilk_gpu_for forall
+#define cilk_gpu_for [[zera::target("gpu"), zera::grain_size(1)]] parallel_for
 
 namespace {
 constexpr size_t ACTUAL_BITS = 253;
@@ -282,6 +279,8 @@ void run_benchmark(int size, int trials, bool check) {
         for (int i = 0; i < size; i++)
             points[i] = affine_t{points[i].x.from_montgomery(), points[i].y.from_montgomery()};
     } else {
+        if (const char *verify = std::getenv("ZERA_VERIFY_ONLY"); verify && std::strcmp(verify, "1") == 0)
+            seed_rand_generator(42);
         scalar_t::rand_host_many(scalars.get(), size);
         auto proj_tmp = std::make_unique<projective_t[]>(size);
         projective_t::rand_host_many(proj_tmp.get(), size);

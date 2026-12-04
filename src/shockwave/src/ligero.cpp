@@ -1,4 +1,5 @@
 #include "ligero.hpp"
+#include "proof_profile.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -104,7 +105,6 @@ auto merklize(const LigeroSize &size, LigeroSecret &secret)
         const auto next_data = [&](uint32_t *msg_block) {
             auto *msg_block_64 = reinterpret_cast<Scalar *>(msg_block);
             // Now if you omit this pragma, kitsune will miscompile.
-            // WTF???
             _Pragma("unroll") for (size_t k = 0;
                                    k < blake3::BLOCK_SIZE / sizeof(Scalar);
                                    k++, j++) {
@@ -267,6 +267,7 @@ void prove_merkle_open_columns(ProverTranscript &pt, std::string label,
         }
     }
 
+    ProofProfileRegion host_profile{"cpu:merkle_serialize_and_transcript"};
     // prefetch_to_host(msg_col_vals.data());
     // prefetch_to_host(msg_hash_bytes.data());
     // sync_current_stream()

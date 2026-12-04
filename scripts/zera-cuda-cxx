@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Compile the Kitsune kernels whose unannotated forall loops target the GPU.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+prefix="${ZERA_PREFIX:-${ZERA_DEPS:-$root/deps}/zera}"
+compiler="$prefix/bin/clang++"
+# Standalone CUDA lowering uses SDK paths recorded when LLVM was built.
+config="$prefix/include/kitsune/Config/config.h"
+configured_cuda=$(awk -F'"' '/^#define KITSUNE_CUDA_PREFIX[[:space:]]/ { print $2 }' "$config")
+cuda="${CUDA_HOME:-$configured_cuda}"
+if [[ -z "$configured_cuda" || ! "$cuda" -ef "$configured_cuda" ]]; then
+  echo "CUDA-only lowering in $prefix requires its build toolkit at $configured_cuda (requested $cuda)." >&2
+  exit 1
+fi
+export PATH="$cuda/bin:$PATH"
+resource=$("$compiler" -print-resource-dir)/lib
+cilk="$resource/$("$compiler" -print-target-triple)"
+flags=(-ftapir=cuda "--cuda-path=$cuda" -mllvm "-cuabi-arch=${CUDAABI_TARGET:-sm_80}"
+       -mllvm "-kitcuda-runtime-bc-path=$resource/kitcuda.bc" -mllvm -cuabi-embed-ptx)
+link=(-L"$cilk" -L"$resource" -L"$cuda/lib64" "-Wl,-rpath,$cilk:$resource:$cuda/lib64"
+      -lopencilk -lopencilk-personality-cpp)
+for arg in "$@"; do
+  case "$arg" in
+    -c|-S|-E|-fsyntax-only|-M|-MM|--version|-dump*|-print-*) link=(); break ;;
+  esac
+done
+exec "$compiler" "${flags[@]}" "$@" "${link[@]}"

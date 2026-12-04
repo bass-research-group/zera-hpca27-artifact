@@ -1,6 +1,7 @@
 #! /usr/bin/env python3
 
 import argparse
+import os
 
 import pandas as pd
 from utils import *
@@ -50,7 +51,7 @@ def main():
 
     # Get filename
     if args.type in ["rust", "rust-serial"]:
-        machine_name = socket.gethostname()
+        machine_name = os.environ.get("ZERA_BENCHMARK_LABEL", "local")
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         file_name = f"{timestamp}-{args.type}-{machine_name}"
     else:

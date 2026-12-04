@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fig. hyrax-perf: sumcheck prover time. Port of chengyuan_bench/plot.ipynb cell 6.
+"""Fig. hyrax-perf: sumcheck prover time.
 Usage: fig_sumcheck.py <in.csv> <out-stem>"""
 import sys
 from pathlib import Path

@@ -309,13 +309,13 @@ int main(int argc, char* argv[]) {
     int trials = 3;
 
 #ifdef ZERA_SERIAL
-    const char* default_csv = "../chengyuan_bench/data/zera_sumcheck_serial_spartan.csv";
+    const char* default_csv = "zera_sumcheck_serial_spartan.csv";
     const char* col_name = "spartan-zera-serial";
 #elif defined(ZERA_CPU)
-    const char* default_csv = "../chengyuan_bench/data/zera_sumcheck_cpu_spartan.csv";
+    const char* default_csv = "zera_sumcheck_cpu_spartan.csv";
     const char* col_name = "spartan-zera-cpu";
 #else
-    const char* default_csv = "../chengyuan_bench/data/zera_sumcheck_spartan.csv";
+    const char* default_csv = "zera_sumcheck_spartan.csv";
     const char* col_name = "spartan-zera-gpu";
 #endif
     const char* csv_path = (argc > 1) ? argv[1] : default_csv;

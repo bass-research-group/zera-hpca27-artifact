@@ -127,7 +127,7 @@ int main(int argc, char* argv[]) {
     const int n_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
     int trials = 3;
 
-    const char* csv_path = "../chengyuan_bench/data/icicle_sumcheck_hyrax.csv";
+    const char* csv_path = "icicle_sumcheck_hyrax.csv";
     if (argc > 1)
         csv_path = argv[1];
 

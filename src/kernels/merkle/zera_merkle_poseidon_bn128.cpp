@@ -87,6 +87,18 @@ void run_benchmark(int log_n, int trials, int leaf_u64) {
 
 int main(int argc, char **argv) {
     int leaf = argc > 1 ? atoi(argv[1]) : 4;
+    if (argc > 2 && std::strcmp(argv[2], "--verify") == 0) {
+        constexpr int n = 1 << 8;
+        auto leaves = std::make_unique<u64[]>((size_t)n * leaf);
+        auto digests = std::make_unique<u64[]>((2 * n - 2) * HASH_SIZE_U64_BN128);
+        u64 cap[4] = {};
+        fill_leaves(leaves.get(), (size_t)n * leaf);
+        merklize(leaves.get(), digests.get(), cap, n, leaf);
+        printf("root: ");
+        print_root(cap);
+        printf("\n");
+        return 0;
+    }
     const int sizes[] = {18, 19, 20, 21};
     for (int log_n : sizes)
         run_benchmark(log_n, 3, leaf);

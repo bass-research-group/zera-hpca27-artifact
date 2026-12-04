@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # Per-kernel GPU utilization for the batched NTT ablation (default 2^21, batch=20).
 # Usage: ./run_ablation_smutil_membw_ncu.sh [log_n] [batch]
 # Example: ./run_ablation_smutil_membw_ncu.sh 16 20
@@ -19,14 +20,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export CUDA_HOME=/usr/local/cuda-12.9
-KITBUILD=/home/mrowkam/kitsune_mario/build
 OCILK_DIR=$KITBUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu
-export LD_LIBRARY_PATH=$KITBUILD/lib/clang/19/lib:$OCILK_DIR:$CUDA_HOME/lib64:/home/mrowkam/icicle/build
+export LD_LIBRARY_PATH="$KITBUILD/lib/clang/19/lib:$OCILK_DIR:$CUDA_HOME/lib64:$ICICLE_LIB_DIR"
 export CUDAABI_TARGET=sm_80
-export ICICLE_BACKEND_INSTALL_DIR=/home/mrowkam/icicle/lib/backend
-NCU=/usr/local/cuda-12.9/bin/ncu
-PY=/home/mrowkam/zera-icicle-benchmarks/chengyuan_bench/.venv/bin/python
+NCU="$CUDA_HOME/bin/ncu"
+PY="${ZERA_PY:-python3}"
 LOG_N=${1:-21}
 BATCH=${2:-20}
 TRIALS=1

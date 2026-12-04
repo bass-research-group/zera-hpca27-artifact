@@ -1,9 +1,9 @@
 #include "icicle/merkle/merkle_tree.h"
 #include "icicle/hash/blake3.h"
-#include "icicle/curves/params/bls12_381.h"
+#include "icicle/curves/params/bn254.h"
 #include <sstream>
 #include <ctimer.h>
-using namespace bls12_381;
+using namespace bn254;
 
 // helper to convert bytes → hex string
 std::string bytes_to_hex(const std::byte* data, size_t n) {
@@ -67,14 +67,12 @@ void run_benchmark(int num_leaves, int trials) {
 int main() {
 	icicle_load_backend_from_env_or_default();
 
-	Device device_cpu = {"CPU", 0};
 	Device device_gpu = {"CUDA", 0};
-	if (icicle_is_device_available("CUDA") != eIcicleError::SUCCESS) {
-		std::cout << "CUDA not available, using CPU only" << std::endl;
-		device_gpu = device_cpu;
+	if (icicle_set_device(device_gpu) != eIcicleError::SUCCESS) {
+		std::cerr << "CUDA not available" << std::endl;
+		return 1;
 	}
 
-	icicle_set_device(device_gpu);
 	int sizes[] = {1 << 18, 1 << 19, 1 << 20, 1 << 21};
     int trials = 3;
 

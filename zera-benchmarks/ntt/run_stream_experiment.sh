@@ -1,26 +1,23 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # Stream multiplexing overhead measurement
 # Varies CUDA_DEVICE_MAX_CONNECTIONS to measure impact of stream pool size
 
 set -e
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-export CUDA_HOME=/usr/local/cuda-12.9
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR=/home/mrowkam/icicle/lib/backend
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 echo "=== Building benchmark ===" >&2
-python3 ../ock++.py -std=c++20 -O2 \
+python3 "$ZERA_LEGACY_WRAPPER" -std=c++20 -O2 \
   -o ntt_outer_batch_compare ntt_outer_batch_compare.cpp \
-  -I/home/mrowkam/zera-icicle-benchmarks/include \
-  -I/home/mrowkam/icicle/icicle/include \
-  -I$CUDA_HOME/include \
-  -L/home/mrowkam/icicle/build \
+  "-I$ZERA_BENCHMARK_DIR/include" \
+  "-I$ICICLE_INCLUDE_DIR" \
+  "-I$CUDA_HOME/include" \
+  "-L$ICICLE_LIB_DIR" \
   -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 \
-  -L$CUDA_HOME/lib64 -lcudart \
-  -Wl,-rpath,/home/mrowkam/icicle/build 2>&1 | grep -v "^ptxas\|^libdevice\|^fatbinary" >&2
+  "-L$CUDA_HOME/lib64" -lcudart \
+  "-Wl,-rpath,$ICICLE_LIB_DIR" 2>&1 | grep -v "^ptxas\|^libdevice\|^fatbinary" >&2
 
 echo "" >&2
 echo "=== Stream Multiplexing Experiment ===" >&2

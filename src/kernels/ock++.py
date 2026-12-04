@@ -65,12 +65,9 @@ logger.addHandler(handler)
 
 
 class Invocation:
-    cilk_path = os.environ.get(
-        "OPENCILK_PATH", "/home/chengyuan/Projects/opencilk/build"
-    )
-    kitsune_path = os.environ.get(
-        "KITSUNE_PATH", "/home/chengyuan/Projects/kitsune/build"
-    )
+    deps = Path(os.environ.get("ZERA_DEPS", Path(__file__).resolve().parents[2] / "deps"))
+    cilk_path = os.environ.get("OPENCILK_PATH", str(deps / "opencilk-project/build"))
+    kitsune_path = os.environ.get("KITSUNE_PATH", str(deps / "kitsune/build"))
 
     clang_args: list[str] = []
     opt_args: list[str] = []

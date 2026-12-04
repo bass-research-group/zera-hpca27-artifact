@@ -1,8 +1,8 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 
-export CUDA_HOME=/usr/local/cuda-12.9
 export PATH=$CUDA_HOME/bin:$PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Compile the radix-64 tensor core NTT
 # Requires SM 8.0+ for FP64 tensor cores (Ampere: A100, A30, A10)
@@ -16,7 +16,7 @@ ARCH=sm_80  # A100 / A30
 nvcc -std=c++20 -O3 \
   -arch=$ARCH \
   --use_fast_math \
-  -I/home/mrowkam/zera-icicle-benchmarks/include \
+  "-I$ZERA_BENCHMARK_DIR/include" \
   -o zera_ntt_radix64_tensor \
   zera_ntt_radix64_tensor.cu
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+source "$(dirname "${BASH_SOURCE[0]}")/../legacy-env.sh"
 # NTT Ablation Sweep: Run all modes across multiple sizes
 #
 # Zera:    Scanner/reducer with 2-level parallelism (GPU + batch)
@@ -7,36 +8,32 @@
 
 set -e
 
-export OPENCILK_PATH=~/opencilk-project/build
-export KITSUNE_PATH=~/kitsune/build
-export CUDA_HOME=/usr/local/cuda-12.9
-export LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LIBRARY_PATH
-export LD_LIBRARY_PATH=$CUDA_HOME/lib64:/home/mrowkam/icicle/build:$LD_LIBRARY_PATH
-export ICICLE_BACKEND_INSTALL_DIR=/home/mrowkam/icicle/lib/backend
+export LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$ICICLE_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-INCLUDE_FLAGS="-I/home/mrowkam/zera-icicle-benchmarks/include -I/home/mrowkam/icicle/icicle/include"
-LINK_FLAGS="-L/home/mrowkam/icicle/build -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,/home/mrowkam/icicle/build"
+INCLUDE_FLAGS=("-I$ZERA_BENCHMARK_DIR/include" "-I$ICICLE_INCLUDE_DIR")
+LINK_FLAGS=("-L$ICICLE_LIB_DIR" -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 "-Wl,-rpath,$ICICLE_LIB_DIR")
 
 # Build all versions
 echo "Building ablation binaries..." >&2
 
 echo "  Building Zera (2-level parallelism)..." >&2
-python3 ../ock++.py -std=c++20 -O2 \
+python3 "$ZERA_LEGACY_WRAPPER" -std=c++20 -O2 \
   -o ntt_ablation_zera zera_ntt_ablation.cpp \
   -DABLATION_ZERA \
-  $INCLUDE_FLAGS $LINK_FLAGS
+  "${INCLUDE_FLAGS[@]}" "${LINK_FLAGS[@]}"
 
 echo "  Building Kitsune (single-level GPU)..." >&2
-python3 ../ock++.py -std=c++20 -O2 \
+python3 "$ZERA_LEGACY_WRAPPER" -std=c++20 -O2 \
   -o ntt_ablation_kitsune zera_ntt_ablation.cpp \
   -DABLATION_KITSUNE \
-  $INCLUDE_FLAGS $LINK_FLAGS
+  "${INCLUDE_FLAGS[@]}" "${LINK_FLAGS[@]}"
 
 echo "  Building Tapir (CPU multithreaded)..." >&2
-$OPENCILK_PATH/bin/clang++ -std=c++20 -O2 -fopencilk \
+"$OPENCILK_PATH/bin/clang++" -std=c++20 -O2 -fopencilk \
   -o ntt_ablation_tapir zera_ntt_ablation.cpp \
   -DABLATION_TAPIR \
-  $INCLUDE_FLAGS $LINK_FLAGS
+  "${INCLUDE_FLAGS[@]}" "${LINK_FLAGS[@]}"
 
 echo "" >&2
 echo "Running ablation sweep..." >&2

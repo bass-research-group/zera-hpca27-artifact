@@ -1130,7 +1130,9 @@ TEST_CASE("Hyrax", "[hyrax]") {}
 
 TEST_CASE("Spark commit", "[spark]") {
     using S = Spark<NaivePolyCommitScheme, 3>;
-    const auto [r1cs, witness] = R1CS::synthesize(1 << 20, 1 << 20, 10);
+    const uint32_t N =
+        std::getenv("SPARK_N") ? std::stoul(std::getenv("SPARK_N")) : 20;
+    const auto [r1cs, witness] = R1CS::synthesize(1 << N, 1 << N, 10);
     ProverTranscript pt{"spark test"};
 
     const auto pp = S::setup();

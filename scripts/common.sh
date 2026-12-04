@@ -44,33 +44,26 @@ PY
 # so its timings would be wrong. Every ICICLE run goes through icicle_try,
 # which detects the licence failure; experiments then use the paper's
 # recorded value (marked * in the comparison and LaTeX tables).
-ICICLE_LICENSE_RE='LICENSE_CHECK_ERROR|License checkout failed|Failed to checkout license|License health check failed'
-ICICLE_LIBS_BN254="-L$ICICLE_ROOT/build -licicle_device -licicle_hash -licicle_field_bn254 -licicle_curve_bn254 -Wl,-rpath,$ICICLE_ROOT/build"
+ICICLE_UNAVAILABLE_RE='LICENSE_CHECK_ERROR|License checkout failed|Failed to checkout license|License health check failed|CUDA license/device unavailable|CUDA not available|Failed to load backend from any known directory'
 
-icicle_build() {  # icicle_build <out> <src> : build an ICICLE (BN254) harness with clang++
-  clang++ -O2 -std=c++17 -I"$ZERA_INC" -I"$ICICLE_ROOT/icicle/include" "$2" -o "$1" $ICICLE_LIBS_BN254 \
-    || log "  ICICLE harness $2 failed to build"
+icicle_build() {
+  local out=$1 src=$2 curve=${3:-bn254} lib="$ICICLE_ROOT/build"
+  [[ $curve == bn254 ]] || lib="$ICICLE_ROOT/build_$curve"
+  "${CXX:-clang++}" -O2 -std=c++17 -I"$ZERA_INC" -I"$ICICLE_ROOT/icicle/include" "$src" -o "$out" \
+    -L"$lib" -licicle_device -licicle_hash "-licicle_field_$curve" "-licicle_curve_$curve" "-Wl,-rpath,$lib"
 }
 
-icicle_license_note() {
-  local f="$RESULTS/icicle_license.txt"
-  if [ ! -s "$f" ]; then
-    cat > "$f" <<'EOF'
-ICICLE could not be re-run: its CUDA backend requires a licence from Ingonyama's
-licence server (5053@license.icicle.ingonyama.com), and that licence is no longer
-supported/available (error: LICENSE_CHECK_ERROR / "License checkout failed").
-Without it ICICLE falls back to the CPU, so its timings are not valid.
-All ICICLE values in the results are the numbers recorded for the paper (marked *).
-EOF
+icicle_try() {  # Exit 3 identifies an explicitly unavailable ICICLE CUDA backend.
+  local out rc=0
+  [[ -x "$1" ]] || { log "missing ICICLE binary: $1"; return 2; }
+  out=$("$@" 2>&1) || rc=$?
+  printf '### icicle: %s\n%s\n' "$*" "$out" >>"$RESULTS/icicle_runs.log"
+  if grep -qE "$ICICLE_UNAVAILABLE_RE" <<<"$out"; then
+    printf '%s\n' 'ICICLE CUDA backend unavailable. See icicle_runs.log for the diagnostic; the annotated comparison uses the paper value.' >"$RESULTS/icicle_license.txt"
+    log "ICICLE CUDA unavailable; see $RESULTS/icicle_runs.log"
+    return 3
   fi
-  log "ICICLE: licence no longer supported (LICENSE_CHECK_ERROR); using the recorded value"
-}
-
-icicle_try() {  # icicle_try <cmd...> : run an ICICLE benchmark; prints its output, returns 3 on licence failure
-  local out rc
-  [ -x "$1" ] || { log "ICICLE binary $1 not built"; return 2; }
-  out=$("$@" 2>&1); rc=$?
-  echo "### icicle: $*" >> "$RESULTS/icicle_runs.log"; echo "$out" >> "$RESULTS/icicle_runs.log"
-  if grep -qE "$ICICLE_LICENSE_RE" <<<"$out"; then icicle_license_note; return 3; fi
-  printf '%s\n' "$out"; return $rc
+  printf '%s\n' "$out"
+  (( rc == 3 )) && return 1  # Preserve the reserved status for known fallback only.
+  return "$rc"
 }

@@ -1,7 +1,3 @@
-//
-// Created by Chengyuan Ma on 2024/5/21.
-//
-
 #include <array>
 #include <fstream>
 #include <span>

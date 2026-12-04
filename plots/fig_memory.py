@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fig. memory-opt: slowdown without Zera GPU memory optimizations (Shockwave).
-Port of chengyuan_bench/memory.ipynb cell 1, styled as figures/ablation-memory.pdf.
+Memory ablation plot styled as figures/ablation-memory.pdf.
 Usage: fig_memory.py <in.csv> <out-stem>"""
 import sys
 from pathlib import Path

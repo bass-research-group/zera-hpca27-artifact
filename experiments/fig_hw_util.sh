@@ -7,12 +7,8 @@
 # Output: $RESULTS/ablation_smutil_membw_2p<log_n>_b<batch>.csv
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"; source "$ZERA_ROOT/scripts/common.sh"
-B="$ZERA_ROOT/build/ntt_ablation"
-[ -x "$B/zera_abl_optimized" ] || SKIP_BUILD= "$ZERA_ROOT/experiments/fig_ntt_ablation.sh" >/dev/null
-KITBUILD="$ZERA_NTT_CC_ROOT"
-OCILK_DIR=$KITBUILD/lib/clang/19/lib/x86_64-unknown-linux-gnu
-export LD_LIBRARY_PATH=$KITBUILD/lib/clang/19/lib:$OCILK_DIR:$LD_LIBRARY_PATH
-PY="$ZERA_PY"
+B=$(build_dir ntt_ablation_native)
+[ -x "$B/zera_abl_optimized" ] || SKIP_BUILD= NTT_BUILD_ONLY=1 "$ZERA_ROOT/experiments/fig_ntt_ablation.sh"
 gpu_check
 cd "$B"
 LOG_N=${1:-16}
@@ -49,17 +45,16 @@ JOBS=(
 )
 
 aggregate() {
-  local label="$1" raw="$2"
-  env -i PATH=/usr/bin:/bin HOME=/tmp PYTHONNOUSERSITE=1 "$PY" - "$label" "$raw" "$OUT" <<'PY'
+  local label=$1 raw=$2 count=$3
+  "$ZERA_PY" - "$label" "$raw" "$OUT" "$count" <<'PY'
 import csv, sys
 from io import StringIO
-label, raw, out = sys.argv[1:4]
+label, raw, out, count = sys.argv[1:5]
 text = open(raw, errors="replace").read()
 idx = text.find('"ID"')
 if idx < 0:
     open(out, "a").write(f"{label},NA,NA,NA,NA,NA,NA,0,0\n")
-    print(f"{label}: NO DATA")
-    raise SystemExit(0)
+    sys.exit(f"{label}: no Nsight Compute metric data in {raw}")
 by = {}
 for r in csv.DictReader(StringIO(text[idx:])):
     by.setdefault(r["ID"], {})[(r.get("Metric Name") or "").strip()] = \
@@ -100,14 +95,19 @@ else:
             f"{n},{int(tot)}")
 open(out, "a").write(line + "\n")
 print(line)
+if n != int(count) or tot <= 0:
+    sys.exit(f"{label}: expected {count} kernels with utilization metrics, got {n} in {raw}")
 PY
 }
 
+status=0
 for job in "${JOBS[@]}"; do
   IFS='|' read -r label bin skip count kregex <<<"$job"
   echo "==== $label ($bin) skip=$skip count=$count ====" >&2
   if [[ ! -x ./$bin ]]; then
+    log "NTT profiling binary missing: $B/$bin"
     echo "$label,NA,NA,NA,NA,NA,NA,0,0" >> "$OUT"
+    status=1
     continue
   fi
   raw="$RAWDIR/${label// /_}.csv"
@@ -120,9 +120,10 @@ for job in "${JOBS[@]}"; do
     echo "ncu failed: $label" >&2
     tail -5 "$RAWDIR/${label// /_}.err" >&2 || true
     echo "$label,NA,NA,NA,NA,NA,NA,0,0" >> "$OUT"
+    status=1
     continue
   }
-  aggregate "$label" "$raw"
+  aggregate "$label" "$raw" "$count" || status=1
 done
 
 echo >&2
@@ -130,11 +131,15 @@ echo ">>> $OUT" >&2
 cat "$OUT"
 # ICICLE: profiled only if its licence works (it does not any more; the paper's
 # row was NA as well).
-if [ -x ./abl_icicle ] && icicle_try ./abl_icicle "$LOG_N" "$BATCH" 1 >/dev/null; then
+if icicle_try ./abl_icicle "$LOG_N" "$BATCH" 1 >/dev/null; then
   raw="$RAWDIR/ICICLE.csv"
   "$NCU" --target-processes all --metrics "$METRICS" --csv --kernel-name-base demangled \
     --launch-skip $((WARMUP * 5)) --launch-count 5 --kernel-name "regex:ntt[0-9]" \
-    ./abl_icicle "$LOG_N" "$BATCH" "$TRIALS" >"$raw" 2>"$RAWDIR/ICICLE.err" && aggregate ICICLE "$raw"
+    ./abl_icicle "$LOG_N" "$BATCH" "$TRIALS" >"$raw" 2>"$RAWDIR/ICICLE.err" || \
+    die "ICICLE profiling failed. See $RAWDIR/ICICLE.err"
+  aggregate ICICLE "$raw" 5 || status=1
 else
+  [[ $? == 3 ]] || die "ICICLE NTT check failed. See $RESULTS/icicle_runs.log"
   echo "ICICLE,NA,NA,NA,NA,NA,NA,0,0" >> "$OUT"
 fi
+[[ $status == 0 ]] || die "NTT profiling failed. See $RAWDIR"

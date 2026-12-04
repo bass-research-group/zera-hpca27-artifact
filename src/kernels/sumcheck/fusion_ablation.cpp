@@ -1,16 +1,19 @@
 // Fusion ablation benchmark - many reducers to show fusion benefit clearly
 #include "icicle/curves/params/bn254.h"
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <vector>
 #include <ctimer.h>
+#include <zera.h>
 
 #define NUM_REDUCERS 16
 
 #if defined(ABLATION_TAPIR)
-    #define parallel_for cilk_for
+    #define reduce_for parallel_for
     #define MODE_NAME "Tapir (CPU)"
 #else
-    #define parallel_for [[tapir::target("cuda"), tapir::grain_size(1)]] cilk_for
+    #define reduce_for [[zera::target("gpu"), zera::grain_size(1)]] parallel_for
     #if defined(ABLATION_NAIVE_ATOMICS)
         #define MODE_NAME "Naive Atomics"
     #elif defined(ABLATION_NO_FUSION)
@@ -32,7 +35,7 @@ static inline void add_scalar(void *left, void *right) {
     *lhs = *lhs + *rhs;
 }
 
-using ScalarAddReducer = scalar_t cilk_reducer(zero_scalar, add_scalar);
+using ScalarAddReducer = scalar_t par_reducer(zero_scalar, add_scalar);
 
 // Reduction with 16 reducers - this is where fusion should really help
 void reduce_16(
@@ -45,7 +48,7 @@ void reduce_16(
     ScalarAddReducer r8{0}, r9{0}, r10{0}, r11{0};
     ScalarAddReducer r12{0}, r13{0}, r14{0}, r15{0};
     
-    parallel_for (size_t j = 0; j < n; j++) {
+    reduce_for (size_t j = 0; j < n; j++) {
         r0 = r0 + arrays[0][j];
         r1 = r1 + arrays[1][j];
         r2 = r2 + arrays[2][j];
@@ -86,6 +89,21 @@ int main(int argc, char* argv[]) {
     }
     
     scalar_t outputs[NUM_REDUCERS];
+    const char *verify_env = std::getenv("ZERA_VERIFY_ONLY");
+    if (verify_env && std::strcmp(verify_env, "1") == 0) {
+        reduce_16(ptrs.data(), n, outputs);
+        for (int i = 0; i < NUM_REDUCERS; ++i) {
+            scalar_t expected = scalar_t::zero();
+            for (const auto &value : data[i])
+                expected = expected + value;
+            if (outputs[i] != expected) {
+                std::cerr << MODE_NAME << ": reducer " << i << " mismatch\n";
+                return 1;
+            }
+        }
+        std::cout << MODE_NAME << ": verified " << NUM_REDUCERS << " reductions\n";
+        return 0;
+    }
     
     // Warmup
     for (int i = 0; i < 3; i++) {

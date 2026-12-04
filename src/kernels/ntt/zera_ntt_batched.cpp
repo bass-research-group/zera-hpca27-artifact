@@ -7,7 +7,7 @@
 // re-reading sh[hl] for both the subtract and the add. This removes the
 // redundant ld.shared that Kitsune's forall lowering does not CSE away.
 //
-// Build/run: run_zera_batched.sh   (kitsune_mario clang++, -ftapir=cuda, sm_80).
+// Build and run via experiments/tab_ntt.sh, using CUDA-only lowering.
 
 #ifdef ZERA_FIELD_MOMA252
 #include "moma252_field.h"
@@ -30,13 +30,11 @@ using namespace bls12_381;
 #include <vector>
 #include <ctimer.h>
 #include <kitsune.h>
+#include <zera.h>
+
+#define ntt_gpu_for [[zera::target("gpu")]] forall
 
 extern "C" void __kitcuda_sync_current_stream();
-extern "C" void *__kitcuda_block_shared(unsigned long nbytes);
-template <class T>
-static inline __attribute__((always_inline)) T *block_shared(unsigned long n) {
-    return (T *)__kitcuda_block_shared(n * sizeof(T));
-}
 
 #ifndef SMEM_OPT
 #define SMEM_OPT 1
@@ -199,19 +197,19 @@ static void superstage_shared_b(scalar_t *x, const scalar_t *omega_br,
     const size_t ngroups = n >> B;
     const size_t half   = R >> 1;
 
-    forall (size_t bg = 0; bg < (size_t)batch * ngroups; bg++) {
+    ntt_gpu_for (size_t bg = 0; bg < (size_t)batch * ngroups; bg++) {
         const size_t b = bg / ngroups;
         const size_t g = bg - b * ngroups;
         scalar_t *xb = x + b * n;
         const size_t i0   = g / inner;
         const size_t l    = g - i0 * inner;
         const size_t base = i0 * B0 + l;
-        scalar_t *sh = block_shared<scalar_t>(R);
-        forall (size_t h = 0; h < R; h++) sh[h] = xb[base + h * step];
+        scalar_t *sh = tile_alloc<scalar_t>(R);
+        ntt_gpu_for (size_t h = 0; h < R; h++) sh[h] = xb[base + h * step];
         for (int p = 0; p < B; p++) {
             const size_t shift = (size_t)(log_n - (s0 + p));
             const size_t dh    = R >> (p + 1);
-            forall (size_t k = 0; k < half; k++) {
+            ntt_gpu_for (size_t k = 0; k < half; k++) {
                 const size_t grp = k / dh;
                 const size_t off = k - grp * dh;
                 const size_t hl  = grp * (dh << 1) + off;
@@ -229,7 +227,7 @@ static void superstage_shared_b(scalar_t *x, const scalar_t *omega_br,
 #endif
             }
         }
-        forall (size_t h = 0; h < R; h++) xb[base + h * step] = sh[h];
+        ntt_gpu_for (size_t h = 0; h < R; h++) xb[base + h * step] = sh[h];
     }
 }
 static void superstage_contig_b(scalar_t *x, const scalar_t *omega_br,
@@ -263,7 +261,7 @@ static void superstage_tiled_b(scalar_t *x, const scalar_t *omega_br,
     const size_t gps   = inner / W;
     const size_t nblocks = (n >> B) / W;
 
-    forall (size_t bblk = 0; bblk < (size_t)batch * nblocks; bblk++) {
+    ntt_gpu_for (size_t bblk = 0; bblk < (size_t)batch * nblocks; bblk++) {
         const size_t b   = bblk / nblocks;
         const size_t blk = bblk - b * nblocks;
         scalar_t *xb = x + b * n;
@@ -272,8 +270,8 @@ static void superstage_tiled_b(scalar_t *x, const scalar_t *omega_br,
         const size_t l0    = wblk * W;
         const size_t gbase = i0 * B0 + l0;
 
-        scalar_t *sh = block_shared<scalar_t>(M);
-        forall (size_t tid = 0; tid < M; tid++) {
+        scalar_t *sh = tile_alloc<scalar_t>(M);
+        ntt_gpu_for (size_t tid = 0; tid < M; tid++) {
             const size_t w = tid & Wm;
             const size_t h = tid >> WL;
             sh[tid] = xb[gbase + w + h * step];
@@ -281,7 +279,7 @@ static void superstage_tiled_b(scalar_t *x, const scalar_t *omega_br,
         for (int p = 0; p < B; p++) {
             const size_t shift = (size_t)(log_n - (s0 + p));
             const size_t dh    = R >> (p + 1);
-            forall (size_t tid = 0; tid < half * W; tid++) {
+            ntt_gpu_for (size_t tid = 0; tid < half * W; tid++) {
                 const size_t w   = tid & Wm;
                 const size_t k   = tid >> WL;
                 const size_t grp = k / dh;
@@ -304,7 +302,7 @@ static void superstage_tiled_b(scalar_t *x, const scalar_t *omega_br,
 #endif
             }
         }
-        forall (size_t tid = 0; tid < M; tid++) {
+        ntt_gpu_for (size_t tid = 0; tid < M; tid++) {
             const size_t w = tid & Wm;
             const size_t h = tid >> WL;
             xb[gbase + w + h * step] = sh[tid];
@@ -387,14 +385,24 @@ static void run(int log_n, int batch, int trials, bool check) {
     scalar_t::rand_host_many(input, n * (size_t)batch);
     fill_twiddles(omega_br, n);
 
-    if (check) {
+    const char *verify_env = std::getenv("ZERA_VERIFY_ONLY");
+    const bool verify_only = verify_env && std::strcmp(verify_env, "1") == 0;
+    if (check || verify_only) {
         std::vector<scalar_t> ref(n * (size_t)batch);
         std::memcpy(ref.data(), input, n * (size_t)batch * sizeof(scalar_t));
         for (int b = 0; b < batch; b++) ntt_ref_inplace(ref.data() + b * n, omega_br, n);
         std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));
         ntt_auto_b(x, omega_br, n, batch);
         __kitcuda_sync_current_stream();
-        verify_batch(ref.data(), x, n, batch, "batched");
+        if (!verify_batch(ref.data(), x, n, batch, "batched"))
+            std::exit(1);
+    }
+
+    if (verify_only) {
+        free(input);
+        dealloc(x);
+        dealloc(omega_br);
+        return;
     }
 
     std::memcpy(x, input, n * (size_t)batch * sizeof(scalar_t));

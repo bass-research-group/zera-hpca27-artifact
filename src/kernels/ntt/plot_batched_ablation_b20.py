@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batched NTT ablation plot in chengyuan_bench/plot.ipynb e2e style."""
+"""Batched NTT ablation plot using the end-to-end figure style."""
 
 from pathlib import Path
 

@@ -10,7 +10,7 @@
 //   -DP3_PARALLEL_FORALL   -> forall
 //
 // Kitsune / OpenCilk hybrid attribute offload (see zera-icicle-benchmarks):
-//   -DP3_PARALLEL_CUDA_CILK -> [[tapir::target("cuda"), tapir::grain_size(1)]] cilk_for
+//   -DP3_PARALLEL_CUDA_CILK -> [[zera::target("gpu"), zera::grain_size(1)]] parallel_for
 //
 // Complex C++ in loop bodies (std::span, virtuals, cross-TU calls) is not
 // Kitsune-CUDA friendly. Prefer a separate device TU with plain field arithmetic
@@ -22,8 +22,9 @@
 #define p3_parallel_spawn spawn
 #define p3_parallel_scope /* serial host scope */
 #elif defined(P3_PARALLEL_CUDA_CILK)
+#include <zera.h>
 #define p3_parallel_for                                                        \
-  [[tapir::target("cuda"), tapir::grain_size(1)]] cilk_for
+  [[zera::target("gpu"), zera::grain_size(1)]] parallel_for
 #define p3_parallel_spawn cilk_spawn
 #define p3_parallel_scope cilk_scope
 #else

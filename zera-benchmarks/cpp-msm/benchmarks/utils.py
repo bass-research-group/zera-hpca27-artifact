@@ -1,12 +1,10 @@
 import os
 import re
 import selectors
-import socket
 import subprocess
 import sys
 import time
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, TextIO
 
@@ -25,16 +23,9 @@ def build(build: str):
     )
 
 
-@lru_cache(maxsize=None)
-def is_on_cluster() -> bool:
-    """Check if the machine is on the cluster."""
-    hostname = socket.gethostname()
-    return hostname not in ["chengyuan-arch", "ubuntu-act1250"]
-
-
 def get_filename(benchmark_name: str) -> str:
     """Get a unique filename for the benchmark result with necessary metadata for reproducibility."""
-    machine_name = socket.gethostname()
+    machine_name = os.environ.get("ZERA_BENCHMARK_LABEL", "local")
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return f"{timestamp}-{benchmark_name}-{machine_name}"
 

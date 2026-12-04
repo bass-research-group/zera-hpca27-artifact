@@ -38,7 +38,6 @@ double merklize(size_t n_rows, size_t n_cols, scalar_t* input) {
         const auto next_data = [&](uint32_t *msg_block) {
             auto *msg_block_64 = reinterpret_cast<scalar_t *>(msg_block);
             // Now if you omit this pragma, kitsune will miscompile.
-            // WTF???
             _Pragma("unroll") for (size_t k = 0;
                                    k < blake3::BLOCK_SIZE / sizeof(scalar_t);
                                    k++, j++) {
