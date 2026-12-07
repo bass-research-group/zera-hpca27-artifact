@@ -22,3 +22,23 @@ The rehearsal built Shockwave at `f2f455642bbbed4bdc63968c8863bc8058c2f0b4` with
 | 2²¹ | 0.904 | 0.9112 | 0.0097 | +0.8% |
 
 Table XI reports speedups as the geometric mean across the four sizes relative to the RTX 3080 Mobile. [Published timings and speedups](../../results/expected/tab_shockwave_gpus.csv)
+
+## Figure 4(a) RTX 5080 rehearsal
+
+The six configurations ran in three sessions on the same Vast host. The
+host used an AMD Ryzen 9 7945HX, 32 logical CPUs with a quota of about
+30.7 CPUs, Ubuntu 24.04, and an RTX 5080 with a 350 W power limit. The CUDA
+runs used toolkit 12.9 and driver 610.57.04.
+
+The C++ variants used the compiler revision pinned by the workload
+lockfile. The `zera_cpu` configuration used 20 OpenCilk workers, and
+`zera_gpu` used six workers pinned to CPUs 0–5. The Rust reference used
+`nightly-2025-04-28` and the recovered Cargo lockfile, with 20 Rayon
+threads for `rust` and one for `rust-serial`.
+
+Each configuration ran three warm-ups at 2²⁰ followed by ten timed,
+verified proofs per size from 2¹⁶ through 2²¹. The CSV contains the
+individual direct proof-generation times, with trial numbers starting at
+zero. At 2²¹ constraints, the direct Zera-GPU minimum was 1.118 s on
+this host and the plotted value is 0.718 s. [Rehearsal samples](rtx5080-figure4a.csv) ·
+[Published Figure 4(a) values](../../results/expected/fig_end2end_shockwave.csv)

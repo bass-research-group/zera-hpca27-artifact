@@ -23,7 +23,8 @@ yrrid-msm-gpu baseline https://github.com/yrrid/submission-msm-gpu.git       cfb
 icicle-snark  baseline https://github.com/ingonyama-zk/icicle-snark.git      bf00385db19087a8a3f6d754b43b006254b1b465
 # Rust Plonky3 baseline (Fig. perf-end2end (c)); patches/Plonky3.patch adds --num-hashes and phase timers
 Plonky3       baseline https://github.com/Plonky3/Plonky3.git                c838a4cd116d1feb7a9e0d7ac54f5672a97235f4
-# Rust Shockwave reference (Fig. perf-end2end (a) rust / rust-serial); lcpc submodule @ 02900c1
+# Rust Shockwave reference (Figure 4(a)); nested LCPC @ 02900c11e1efdd813b698cdbb7b2faa2fafb3db8.
+# Build with nightly-2025-04-28 (rustc cb31a009e) and patches/locks/shockwave-rs/Cargo.lock.
 shockwave-rs  baseline git@github.com:bass-research-group/zera-hpca27-artifact.git 849a53f79819412a6de9af593eeef204f68f7f9d
 
 # Native Zera driver and runtimes used for the Zera workloads and compiler smoke suite.

@@ -1,9 +1,9 @@
 # Zera artifact evaluation
 
-This workflow builds Zera, checks the installed compiler, and reproduces the
-Shockwave Table XI timing protocol on one NVIDIA GPU. The additional
-workload steps cover NTT, Merkle construction, MSM, and Plonky3. The
-Shockwave prover generates its BN254 R1CS instances at run time. The runner verifies every timed proof.
+This workflow builds and checks Zera, runs the Shockwave comparisons in
+Figure 4(a) and Table XI, and evaluates NTT, Merkle construction, MSM, and
+Plonky3. The Shockwave drivers generate BN254 R1CS instances at run time
+and verify every timed proof.
 
 ## Access and requirements
 
@@ -21,10 +21,10 @@ git rev-parse HEAD
 | --- | --- |
 | Operating system | x86-64 native Linux. The reference workflow uses Ubuntu 24.04. |
 | GPU | One NVIDIA RTX 5080 with 16 GiB for the reference run. The NVIDIA driver must support CUDA managed-memory advice and prefetch. |
-| CPU and memory | Eight available CPU cores for the reference proof runs. The reference workstation used an Intel Core Ultra 7 265F and 64 GB RAM. |
+| CPU and memory | Eight available CPU cores for Table XI and 20 available logical CPUs for the Figure 4(a) multicore configurations. The reference workstation used an Intel Core Ultra 7 265F and 64 GB RAM. |
 | Disk | Allow 30 GB of free space for source, build directories, sources fetched during the build, and outputs. |
-| Software | CUDA 12.9, Clang 18, CMake, Ninja, Git, Python 3.10 or later, and `taskset`. |
-| Network | GitHub SSH read access to the workload and compiler repositories. HTTPS access to GitHub and its release-asset hosts for pinned build dependencies. |
+| Software | CUDA 12.9, Clang 18, GCC 13 for handwritten CUDA, CMake, Ninja, Git, Python 3.10 or later, and `taskset`. Rust is installed with rustup for Figure 4(a) and Plonky3. |
+| Network | GitHub SSH read access to the workload and compiler repositories. HTTPS access to GitHub, its release-asset hosts, the Rust toolchain distribution server, and crates.io. |
 | Timing environment | Run on an idle GPU and use a fixed CPU affinity. Record the GPU model, driver, and configured power limit. |
 
 A clean Linux build of the native compiler took about 18 minutes with 20
@@ -140,7 +140,61 @@ a repeat run, create a fresh results directory using the command above.
 
 [Published Table XI](results/expected/tab_shockwave_gpus.csv) ·
 [Reference measurements](reference-results/shockwave-rtx5080/README.md) ·
-[Compiler build and checks](https://github.com/bass-research-group/zera-compiler/blob/main/cilk-kitsune/ARTIFACT.md)
+[Compiler build and checks](https://github.com/bass-research-group/zera-compiler/blob/850a544384cbbcbfdf5ce7537528e1daaefba9b9/cilk-kitsune/ARTIFACT.md)
+
+## Shockwave Figure 4(a)
+
+From the workload root, after installing the pinned compiler, initialize
+the Rust Shockwave BN254 reference and its LCPC submodule. Install the Rust
+nightly used for the reference build. The runner uses the recovered Cargo
+lockfile with `--locked`.
+
+```bash
+git submodule update --init --recursive --depth 1 baselines/shockwave-rs
+rustup toolchain install nightly-2025-04-28 --profile minimal
+```
+
+Choose six available CPU IDs for `ZERA_GPU_CPUS` if CPUs 0–5 are outside
+your allowed affinity. Choose the GPU with `CUDA_VISIBLE_DEVICES` if the
+host has more than one. Run on an idle host. The default CPU and Rust
+parallel configurations use 20 OpenCilk workers and 20 Rayon threads,
+respectively. The two serial configurations use one worker each.
+
+```bash
+set -o pipefail
+mkdir -p results
+figure_results=$(mktemp -d "$PWD/results/fig4a.XXXXXX")
+RESULTS="$figure_results" ZERA_PY=python3 ZERA_QUICK=0 \
+  experiments/fig_end2end_shockwave.sh 2>&1 | tee "$figure_results/run.log"
+cat "$figure_results/fig_end2end_shockwave.csv"
+```
+
+The full run measures C++ serial, Zera CPU, handwritten CUDA, Zera GPU,
+Rust serial, and Rust multicore. Each configuration runs three warm-up
+proofs at 2²⁰ and ten fresh processes at each of 2¹⁶ through 2²¹.
+The timer covers proof generation. Setup, circuit commitment, and
+verification run separately. Each process verifies its proof, and the
+runner checks for a verification timing and successful exit before
+recording the sample.
+
+Expect six rows in `fig_end2end_shockwave.csv` and 360 individual
+samples in `fig_end2end_shockwave_raw.csv`. The main CSV reports the
+minimum per configuration and size, and `fig_end2end_shockwave_mean.csv`
+reports the means. All output comes from direct measurements. Compare
+the curves with the published values and account for differences in
+CPU speed, worker placement, and GPU power limit. Allow about 90 minutes
+for the full sweep after compiler installation on a comparable system.
+
+For a shorter check, use a fresh results directory and set
+`ZERA_QUICK=1` to measure two proofs each at 2¹⁶ and 2¹⁸ after the same
+warm-ups. To select configurations, set `SHOCKWAVE_VARIANTS` to a
+space-separated list using `serial`, `zera_cpu`, `cuda`, `zera_gpu`,
+`rust`, and `rust-serial`.
+
+[Published Figure 4(a) values](results/expected/fig_end2end_shockwave.csv) ·
+[RTX 5080 Figure 4(a) rehearsal](reference-results/shockwave-rtx5080/README.md#figure-4a-rtx-5080-rehearsal) ·
+[Rust and LCPC pins](third_party/versions.lock) ·
+[Recovered Rust dependency lock](patches/locks/shockwave-rs/Cargo.lock)
 
 ## Additional workload evaluation
 

@@ -12,10 +12,14 @@ src/shockwave/benchmarks/utils.py:run_benchmark_rust_once.
 """
 import argparse, csv, os, re, statistics, subprocess, sys
 from pathlib import Path
+from table_xi import PASSED
 
 TIMER = re.compile(r"spartan_prove \((?P<t>\d+\.\d+)s,")
+VERIFY_TIMER = re.compile(r"\bspartan_verify \(\d+\.\d+s[,)]")
 # Rust Spartan: "* SNARK::prove 1.234567s" (Rust Duration Debug: s / ms / µs / ns)
-RUST_TIMER = re.compile(r"SNARK::prove\s*(?P<t>\d+(?:\.\d+)?)(?P<u>s|ms|µs|us|ns)\b")
+RUST_DURATION = r"\s*(?P<t>\d+(?:\.\d+)?)(?P<u>s|ms|µs|us|ns)\b"
+RUST_TIMER = re.compile(r"SNARK::prove" + RUST_DURATION)
+RUST_VERIFY_TIMER = re.compile(r"SNARK::verify" + RUST_DURATION)
 UNIT = {"s": 1.0, "ms": 1e-3, "µs": 1e-6, "us": 1e-6, "ns": 1e-9}
 # spark_hyrax = the batched cubic sumcheck in SPARK's Hyrax step; the published
 # sumcheck figure (hyrax-perf) plots this phase timer.
@@ -36,13 +40,16 @@ def run_once(binary, env, n):
         clean = ANSI.sub("", p.stdout + p.stderr)
         if rust:
             times = [float(m["t"]) * UNIT[m["u"]] for m in RUST_TIMER.finditer(clean)]
+            verified = len(RUST_VERIFY_TIMER.findall(clean)) == 1
         else:
             times = [float(m["t"]) for m in TIMER.finditer(clean)]
+            verified = len(VERIFY_TIMER.findall(clean)) == 1 and PASSED.search(clean) is not None
         hy = [float(m["t"]) for m in HYRAX.finditer(clean)]
         LAST_HYRAX[0] = hy[0] if hy else float("nan")
-        if p.returncode == 0 and times:
-            return sum(times) / len(times)
-        print(f"  {binary} n={n}: rc={p.returncode}, timers={len(times)} (attempt {attempt + 1})", file=sys.stderr)
+        if p.returncode == 0 and len(times) == 1 and verified:
+            return times[0]
+        print(f"  {binary} n={n}: rc={p.returncode}, timers={len(times)}, verified={verified} "
+              f"(attempt {attempt + 1})", file=sys.stderr)
     print(clean[-4000:], file=sys.stderr)
     sys.exit(f"failed to measure {binary}, n={n}")
 

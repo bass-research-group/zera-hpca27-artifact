@@ -17,6 +17,7 @@ data.
 | Run the compiler smoke tests | Passing CPU reducer and CUDA execution checks |
 | Run the quick Shockwave check | One timed and verified proof at 2¹⁸ constraints |
 | Run the Shockwave Table XI sweep | Four mean proof times, backed by 40 verified proofs and their logs |
+| Run the Shockwave Figure 4(a) comparison | Six direct timing curves and 360 verified prover samples |
 | Check workload correctness | Reference checks for NTT, Merkle construction, MSM, and Plonky3 |
 | Time the Zera NTT kernels | 16 live timings for the Zera columns in Table VII |
 | Time verified Plonky3 proofs | Individual samples and medians for the Keccak AIR workload |
