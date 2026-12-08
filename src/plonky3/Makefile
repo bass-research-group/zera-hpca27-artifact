@@ -34,6 +34,12 @@ GPU_EXAMPLE_OBJ := $(GPU_BUILD_DIR)/prove_baby_bear_sha256.o
 GPU_TEST_BIN := $(GPU_BUILD_DIR)/test_gpu_lde
 GPU_TEST_OBJ := $(GPU_BUILD_DIR)/test_gpu_lde.o
 GPU_FLAGS := -fzera --cuda-path="$(CUDA_HOME)" --cuabi-arch="$(CUDAABI_TARGET)"
+# This workload allocates its device buffers explicitly. Link its host code
+# with the standard C++ allocator and load KitRT and CUDA directly.
+GPU_RUNTIME_DIR = $(shell $(CXX) -print-resource-dir)/lib
+GPU_LINK = "$(GPU_RUNTIME_DIR)/libkitrt.so" \
+	-Wl,--push-state,--no-as-needed "$(CUDA_HOME)/lib64/libcudart.so" -Wl,--pop-state \
+	-Wl,-rpath,"$(GPU_RUNTIME_DIR)" -Wl,-rpath,"$(CUDA_HOME)/lib64"
 GPU_RUN_ENV = LD_LIBRARY_PATH="$(CUDA_HOME)/lib64"
 DEPS += $(GPU_LDE_OBJ:.o=.d) $(GPU_EXAMPLE_OBJ:.o=.d) $(GPU_TEST_OBJ:.o=.d)
 
@@ -50,11 +56,11 @@ $(GPU_TEST_OBJ): tests/test_gpu_lde.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS_COMMON) -O3 -DNDEBUG -march=native -DP3_DFT_GPU -c $< -o $@
 
-$(GPU_EXAMPLE_BIN): $(GPU_EXAMPLE_OBJ) $(GPU_LDE_OBJ)
-	$(CXX) $(GPU_FLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(GPU_EXAMPLE_BIN): $(GPU_EXAMPLE_OBJ)
+$(GPU_TEST_BIN): $(GPU_TEST_OBJ)
 
-$(GPU_TEST_BIN): $(GPU_TEST_OBJ) $(GPU_LDE_OBJ)
-	$(CXX) $(GPU_FLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(GPU_EXAMPLE_BIN) $(GPU_TEST_BIN): $(GPU_LDE_OBJ) Makefile
+	$(CXX) -fopencilk $(LDFLAGS) $(filter %.o,$^) $(GPU_LINK) $(LDLIBS) -o $@
 
 example-gpu: $(GPU_EXAMPLE_BIN)
 

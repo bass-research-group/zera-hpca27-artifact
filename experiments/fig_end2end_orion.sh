@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Figure 4(b): full-protocol Orion proof time across the OpenMP, OpenCilk,
-# and Zera-GPU implementations in src/orion/standalone.
+# Figure 4(b): standalone Orion prover computation through FRI commitments
+# across OpenMP, OpenCilk, and Zera GPU. Component checks run separately.
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"
 source "$ZERA_ROOT/scripts/common.sh"

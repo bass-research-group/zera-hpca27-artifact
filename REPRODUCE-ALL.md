@@ -1,9 +1,9 @@
 # Zera artifact evaluation
 
-This workflow builds and checks Zera, runs the Shockwave comparisons in
-Figure 4(a) and Table XI, and evaluates NTT, Merkle construction, MSM, and
-Plonky3. The Shockwave drivers generate BN254 R1CS instances at run time
-and verify every timed proof.
+This workflow builds and checks Zera, runs the three Figure 4 benchmarks
+and Table XI, and evaluates NTT, Merkle construction, and MSM. Shockwave
+and Plonky3 verify every timed proof. The standalone Orion benchmark
+times computation through FRI commitments and checks components separately.
 
 ## Access and requirements
 
@@ -21,7 +21,7 @@ git rev-parse HEAD
 | --- | --- |
 | Operating system | x86-64 native Linux. The reference workflow uses Ubuntu 24.04. |
 | GPU | One NVIDIA RTX 5080 with 16 GiB for the reference run. The NVIDIA driver must support CUDA managed-memory advice and prefetch. |
-| CPU and memory | Eight available CPU cores for Table XI and 20 available logical CPUs for the Figure 4(a) multicore configurations. The reference workstation used an Intel Core Ultra 7 265F and 64 GB RAM. |
+| CPU and memory | Eight available CPU cores for Table XI and 20 available logical CPUs for the Figure 4 multicore configurations. The reference workstation used an Intel Core Ultra 7 265F and 64 GB RAM. |
 | Disk | Allow 30 GB of free space for source, build directories, sources fetched during the build, and outputs. |
 | Software | CUDA 12.9, Clang 18, GCC 13 for handwritten CUDA, CMake, Ninja, Git, Python 3.10 or later, and `taskset`. Rust is installed with rustup for Figure 4(a) and Plonky3. |
 | Network | GitHub SSH read access to the workload and compiler repositories. HTTPS access to GitHub, its release-asset hosts, the Rust toolchain distribution server, and crates.io. |
@@ -196,6 +196,38 @@ space-separated list using `serial`, `zera_cpu`, `cuda`, `zera_gpu`,
 [Rust and LCPC pins](third_party/versions.lock) ·
 [Recovered Rust dependency lock](patches/locks/shockwave-rs/Cargo.lock)
 
+## Orion Figure 4(b)
+
+Run this benchmark after installing the pinned compiler. It measures five
+phases of the standalone Orion drivers on synthetic layered circuits.
+The phases are GKR, Reed–Solomon encoding, Merkle commitment, virtual
+polynomial oracle evaluation, and FRI folding and commitments. The
+timed path ends at the FRI commitments. Separate component checks run
+before the sweep and include a CUDA kernel launch check.
+
+Each configuration reports the mean of three timed repetitions per size
+after two warm-up repetitions. The full run covers six circuit widths
+from 2¹⁶ to 2²¹. Allow about 45 minutes on the rehearsed RTX 5080 system.
+Serial times depend strongly on core placement on hybrid CPUs.
+
+```bash
+set -o pipefail
+mkdir -p results
+orion_results=$(mktemp -d "$PWD/results/orion.XXXXXX")
+RESULTS="$orion_results" ZERA_QUICK=0 \
+  experiments/fig_end2end_orion.sh 2>&1 | tee "$orion_results/run.log"
+cat "$orion_results/fig_end2end_orion.csv"
+```
+
+Expect six CSV rows with timings in seconds for the OpenMP and Zera CPU
+drivers at one and 20 workers and the Zera GPU driver at 20 workers. The
+runner records the phase breakdowns in `fig_end2end_orion.log` and the 11
+component check results in `fig_end2end_orion_verify.txt`. At 2²¹, the RTX
+5080 rehearsal measured 0.559 s on the GPU, 28.4× faster than OpenMP and
+10.9× faster than Zera CPU, both with 20 workers.
+[Published Figure 4(b) values](results/expected/fig_end2end_orion.csv) ·
+[RTX 5080 rehearsal](reference-results/figure4bc-rtx5080/README.md)
+
 ## Additional workload evaluation
 
 Run these steps from the artifact root after installing the pinned compiler.
@@ -249,28 +281,36 @@ means are 0.11, 1.36, 1.82, and 0.31 ms, respectively. The Linux RTX 5080
 rehearsal measured 0.117, 1.423, 2.034, and 0.303 ms for those cases.
 [Table VII reference values](results/expected/tab_ntt.csv)
 
-### Time verified Plonky3 proofs
+### Plonky3 Figure 4(c)
 
 The benchmark measures trace generation plus proof generation for the
 BabyBear Keccak AIR with SHA-256 commitments. It verifies each timed proof
-after collecting the time. The quick configuration uses 512 and 2,048
-Keccak-f permutations. The parallel configurations use 20 workers. Run on
-an idle host with 20 available CPU cores for comparison with the reference
-configuration. The output includes three individual samples and their
-median for each C++ and Rust configuration.
+after collecting the time. The full sweep covers 512 through 16,384 Keccak-f
+permutations, corresponding to 2¹⁴ through 2¹⁹ padded AIR trace rows in
+Figure 4(c). The parallel configurations use 20 workers. Allow about
+30 minutes after building the executables on the rehearsed RTX 5080
+system. Core placement and CUDA cache state affect the timings.
 
 ```bash
 set -o pipefail
 mkdir -p results
 plonky_results=$(mktemp -d "$PWD/results/plonky3.XXXXXX")
-RESULTS="$plonky_results" ZERA_PY=python3 ZERA_QUICK=1 \
+RESULTS="$plonky_results" ZERA_QUICK=0 \
   experiments/fig_end2end_plonky3.sh 2>&1 | tee "$plonky_results/run.log"
 cat "$plonky_results/fig_end2end_plonky3.csv"
 ```
 
-Expect ten rows across the two sizes and five configurations. The proof
-and timing log is `fig_end2end_plonky3.log` in the same directory.
-For the full sweep from 512 through 16,384 permutations, create a fresh
-results directory and set `ZERA_QUICK=0`. The GPU executes the CUDA
-trace, transform, and commitment paths.
-[Reference protocol and timings](results/expected/fig_end2end_plonky3.md)
+Expect 30 rows across six sizes and five configurations. Each row records
+three verified samples and their median, for 90 timed proofs in total.
+The proof and timing log is `fig_end2end_plonky3.log` in the same directory.
+Set `ZERA_QUICK=1` in a fresh results directory for the two-size check
+at 512 and 2,048 permutations. The runner checks that the GPU launches
+the CUDA trace generation, coset FFT, and SHA-256 kernels.
+
+The GPU executable uses explicit CUDA allocations for device buffers
+and the standard C++ allocator for host data. The RTX 5080 rehearsal
+measured a largest-size GPU median of 3.63 s, compared with 2.86 s in the
+paper. The GPU led both multicore CPU baselines at all six sizes, with
+speedups of 1.85× to 2.85× over the faster baseline.
+[Reference protocol and timings](results/expected/fig_end2end_plonky3.md) ·
+[RTX 5080 rehearsal](reference-results/figure4bc-rtx5080/README.md)

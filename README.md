@@ -2,7 +2,7 @@
 
 This artifact accompanies *Scalable Zero-knowledge Proof Made Easy*. It
 builds the pinned Zera compiler, checks CPU and CUDA execution, and runs
-Shockwave, NTT, and Plonky3 measurements.
+Shockwave, Orion, Plonky3, and NTT measurements.
 
 [Start the artifact evaluation](REPRODUCE-ALL.md)
 
@@ -18,9 +18,10 @@ data.
 | Run the quick Shockwave check | One timed and verified proof at 2¹⁸ constraints |
 | Run the Shockwave Table XI sweep | Four mean proof times, backed by 40 verified proofs and their logs |
 | Run the Shockwave Figure 4(a) comparison | Six direct timing curves and 360 verified prover samples |
+| Run the Orion Figure 4(b) comparison | Five timed configurations through FRI commitments and 11 separate component checks |
+| Run the Plonky3 Figure 4(c) comparison | Five timing curves backed by 90 verified proofs |
 | Check workload correctness | Reference checks for NTT, Merkle construction, MSM, and Plonky3 |
 | Time the Zera NTT kernels | 16 live timings for the Zera columns in Table VII |
-| Time verified Plonky3 proofs | Individual samples and medians for the Keccak AIR workload |
 
 [Workload checks and timings](REPRODUCE-ALL.md#additional-workload-evaluation) ·
 [Compiler revision](third_party/versions.lock) ·

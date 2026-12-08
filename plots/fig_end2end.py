@@ -101,7 +101,7 @@ ax.set_xlabel("(c) Plonky3", fontsize=14, labelpad=8)
 for ax in axes:
     ax.set_yscale("log")
     ax.grid(True, which="major"); ax.grid(True, which="minor", axis="y", linestyle=":")
-axes[0].set_ylabel("Proof generation time (ms)")
+axes[0].set_ylabel("Benchmark time (ms)")
 
 # one shared legend across the top, in the published order
 handles = {}
